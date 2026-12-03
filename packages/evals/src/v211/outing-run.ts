@@ -4,6 +4,7 @@ import { createDayPlanningRunner, createDayScriptedModel, type DayPlanningDecisi
 import { allocateOuting, type AllocationRequest } from "@tripquest/agent/outing-allocate";
 import { forecastLookup, generateOuting } from "@tripquest/agent/outing-generate";
 import type { ReviewRequest } from "@tripquest/agent/outing-review";
+import type { StepRecord } from "@tripquest/agent/runs";
 import { allocateByRules, outingFrames } from "@tripquest/application/outing-allocation";
 import { FORECASTS, V21_NOW, V21World, worldPlaceByName } from "../v21/world";
 import type { Policy } from "../v21/run";
@@ -40,9 +41,47 @@ export interface OutingRow {
   readonly modelRequests: number;
   readonly mapRequests: number;
   readonly elapsedMs: number;
+  readonly inputTokens?: number;
+  readonly cache?: { readonly hit: number; readonly miss: number };
+  readonly sentModelRequests?: number;
+  readonly waves?: readonly (readonly number[])[];
 }
 
 const idOf = (name: string) => worldPlaceByName(name)?.id ?? name;
+
+/** 各请求只算一次，包含分配、规划和审查。未上报的用量保持未知。 */
+export function withOutingTelemetry(row: OutingRow, steps: readonly StepRecord[]): OutingRow {
+  let inputTokens = 0;
+  let sentModelRequests = 0;
+  let hasInput = false;
+  let hasCache = false;
+  const cache = { hit: 0, miss: 0 };
+  const waves: number[][] = [];
+  for (const step of steps) {
+    if (step.kind === "model_call") {
+      const { sent, inputTokens: input, cacheHitTokens, cacheMissTokens } = step.summary;
+      if (sent === true) sentModelRequests += 1;
+      if (typeof input === "number") {
+        hasInput = true;
+        inputTokens += input;
+      }
+      if (typeof cacheHitTokens === "number" && typeof cacheMissTokens === "number") {
+        hasCache = true;
+        cache.hit += cacheHitTokens;
+        cache.miss += cacheMissTokens;
+      }
+    } else if (step.name === "outing:plan_day") {
+      const { day, days } = step.summary;
+      if (typeof day === "number") waves.push([day]);
+      else if (Array.isArray(days)) waves.push(days);
+    }
+  }
+  return {
+    ...row, sentModelRequests, waves,
+    ...(hasInput ? { inputTokens } : {}),
+    ...(hasCache ? { cache } : {}),
+  };
+}
 
 export async function runOutingCase(
   item: OutingE2eCase,
@@ -93,7 +132,11 @@ export async function runOutingCase(
   const days = generated.map((entry) => {
     const { result } = entry;
     if (result.status !== "draft") {
-      return { day: entry.day, outcome: result.status, stops: [], ...(result.status === "no_plan" ? { explanation: `段 ${result.segment} ${result.reason}：${result.explanation}` } : {}) };
+      return {
+        day: entry.day, outcome: result.status, stops: [],
+        ...(result.status === "no_plan" ? { explanation: `段 ${result.segment} ${result.reason}：${result.explanation}` } : {}),
+        ...(result.status === "failed" ? { explanation: `段 ${result.segment} ${result.code}` } : {}),
+      };
     }
     const stops = result.parts.flatMap((part) => part.kind === "transfer" ? ["transfer"] : part.kind === "connect" ? []
       : part.draft.activities.map((activity) => idOf(part.draft.places.find((place) => place.placeId === activity.placeId)!.name)));

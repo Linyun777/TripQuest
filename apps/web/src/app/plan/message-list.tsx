@@ -167,7 +167,7 @@ function PreferenceProposal({
   }
   return (
     <Assistant>
-      <div className="max-w-md rounded-(--radius-field) border border-line bg-surface px-3.5 py-3">
+      <div className="glass-card max-w-md rounded-[20px] px-4 py-3">
         <p className="flex items-center gap-1.5 text-xs text-ink-faint">
           <Bookmark className="size-3.5" />
           长期偏好 · {PREFERENCE_CATEGORY[message.category]}
@@ -211,7 +211,7 @@ const ASSESSMENT_MARK = {
 /** V4.7：“这趟符合你的要求吗”：一句总评、逐条清单和整体问题（不显示分数）。 */
 function TripAssessment({ assessment }: { assessment: NonNullable<Extract<ChatMessageView, { kind: "outing_review" }>["assessment"]> }) {
   return (
-    <div className="mb-2 max-w-md rounded-(--radius-field) border border-line bg-surface px-3.5 py-3">
+    <div className="glass-card mb-2 max-w-md rounded-[20px] px-4 py-3">
       <p className="flex items-center gap-1.5 text-xs text-ink-faint">
         <ListChecks className="size-3.5" />
         这趟符合你的要求吗
@@ -262,7 +262,7 @@ function ReviewSuggestions({
     <Assistant>
       {message.assessment && <TripAssessment assessment={message.assessment} />}
       {message.suggestions.length > 0 && (
-      <div className="max-w-md rounded-(--radius-field) border border-line bg-surface px-3.5 py-3">
+      <div className="glass-card max-w-md rounded-[20px] px-4 py-3">
         <p className="flex items-center gap-1.5 text-xs text-ink-faint">
           <ListChecks className="size-3.5" />
           {/* V3.3：也有换住处的候选（不是审查 Agent 给的）。 */}
@@ -329,10 +329,10 @@ function RecommendedPlaces({ places }: { places: readonly { readonly externalId:
               onClick={() => setOpen(open === place.externalId ? null : place.externalId)}
               aria-expanded={open === place.externalId}
               className={cn(
-                "inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                "inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-1 text-xs backdrop-blur-sm transition-colors",
                 open === place.externalId
-                  ? "border-lake-200 bg-lake-50 text-lake-700"
-                  : "border-line bg-surface text-ink-soft hover:border-lake-200 hover:text-lake-700",
+                  ? "border-lake-200 bg-lake-50/95 text-lake-700"
+                  : "border-white/75 bg-white/65 text-ink-soft hover:border-lake-200 hover:bg-white/85 hover:text-lake-700",
               )}
             >
               <MapPin className="size-3 shrink-0" />
@@ -350,7 +350,7 @@ function RecommendedPlaces({ places }: { places: readonly { readonly externalId:
             animate={{ opacity: 1, transform: "translateY(0px)" }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18, ease: EASE_OUT }}
-            className="rounded-(--radius-field) border border-line bg-surface px-3 py-2"
+            className="glass-card rounded-[16px] px-3.5 py-2.5"
           >
             <a
               href={`https://ditu.amap.com/search?query=${encodeURIComponent(shown.name.slice(0, 40))}&city=${shown.city ?? "330100"}`}
@@ -396,7 +396,7 @@ function WebSources({ sources }: { sources: readonly Extract<MessageSourceView, 
               target="_blank"
               rel="noopener noreferrer nofollow"
               title={source.title}
-              className="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-xs text-ink-soft transition-colors hover:border-lake-200 hover:text-lake-700"
+              className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/75 bg-white/65 px-2.5 py-1 text-xs text-ink-soft backdrop-blur-sm transition-colors hover:border-lake-200 hover:bg-white/85 hover:text-lake-700"
             >
               <span className="truncate">{source.site ?? new URL(source.url).hostname}</span>
               {source.date && <span className="shrink-0 text-ink-faint">· {source.date}</span>}
@@ -452,10 +452,10 @@ function KnowledgeSources({ sources }: { sources: readonly Extract<MessageSource
                 aria-expanded={open === source.chunkId}
                 title={source.headingPath}
                 className={cn(
-                  "inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                  "inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-1 text-xs backdrop-blur-sm transition-colors",
                   open === source.chunkId
-                    ? "border-lake-200 bg-lake-50 text-lake-700"
-                    : "border-line bg-surface text-ink-soft hover:border-lake-200 hover:text-lake-700",
+                    ? "border-lake-200 bg-lake-50/95 text-lake-700"
+                    : "border-white/75 bg-white/65 text-ink-soft hover:border-lake-200 hover:bg-white/85 hover:text-lake-700",
                 )}
               >
                 <span className="shrink-0">资料库</span>
@@ -474,7 +474,7 @@ function KnowledgeSources({ sources }: { sources: readonly Extract<MessageSource
             animate={{ opacity: 1, transform: "translateY(0px)" }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18, ease: EASE_OUT }}
-            className="rounded-(--radius-field) border border-line bg-surface px-3 py-2 text-[13px] leading-6 text-ink-soft"
+            className="glass-card rounded-[16px] px-3.5 py-2.5 text-[13px] leading-6 text-ink-soft"
           >
             {shown.status === "loading" && (
               <p className="flex items-center gap-1.5 text-xs text-ink-faint">
@@ -514,15 +514,17 @@ function Message({ message, actions }: { message: ChatMessageView; actions: Mess
     case "text":
       return message.role === "user" ? (
         <div className="flex justify-end">
-          <p className="max-w-[85%] whitespace-pre-wrap rounded-[22px] rounded-br-md bg-lake-600 px-4 py-2.5 text-[15px] leading-6 text-white">
+          <p className="morandi-cta max-w-[85%] whitespace-pre-wrap rounded-[22px] rounded-br-md px-4 py-2.5 text-[15px] leading-6 text-white ring-1 ring-white/25">
             {message.text}
           </p>
         </div>
       ) : (
         <Assistant>
-          <p className="whitespace-pre-wrap text-[15px] leading-7">{message.text}</p>
-          {message.places?.length ? <RecommendedPlaces places={message.places} /> : null}
-          {message.sources?.length ? <Sources sources={message.sources} /> : null}
+          <div className="rounded-[22px] rounded-tl-md border border-white/80 bg-white/74 px-4 py-3 shadow-[0_2px_14px_-6px_rgb(22_30_49/0.12)] backdrop-blur-md">
+            <p className="whitespace-pre-wrap text-[15px] leading-7 text-ink">{message.text}</p>
+            {message.places?.length ? <RecommendedPlaces places={message.places} /> : null}
+            {message.sources?.length ? <Sources sources={message.sources} /> : null}
+          </div>
         </Assistant>
       );
     case "requirements_card":
@@ -614,8 +616,10 @@ function Message({ message, actions }: { message: ChatMessageView; actions: Mess
       return (
         <div
           className={cn(
-            "mx-auto flex max-w-md items-start gap-2 rounded-(--radius-field) px-3.5 py-2 text-sm",
-            message.tone === "warning" ? "bg-sun-50 text-sun-700" : "bg-sunken text-ink-soft",
+            "mx-auto flex max-w-md items-start gap-2 rounded-[18px] border px-3.5 py-2.5 text-sm shadow-card backdrop-blur-md",
+            message.tone === "warning"
+              ? "border-sun-100 bg-sun-50/90 text-sun-700"
+              : "border-white/75 bg-white/68 text-ink-soft",
           )}
         >
           {message.tone === "warning" ? <TriangleAlert className="mt-0.5 size-4 shrink-0" /> : <Info className="mt-0.5 size-4 shrink-0" />}

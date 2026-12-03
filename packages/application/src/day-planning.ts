@@ -1,5 +1,5 @@
 import {
-  dayMinutes, dayTime,
+  arrivalTimeLabel, dayMinutes, dayTime,
   type DayActivity,
   type DayIssue,
   type DayPlanningInput,
@@ -154,6 +154,8 @@ const usageSchema = z.strictObject({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
+  cacheHitTokens: z.number().int().nonnegative().nullable().optional(),
+  cacheMissTokens: z.number().int().nonnegative().nullable().optional(),
 });
 const resultBase = {
   runId: id,
@@ -449,7 +451,7 @@ export function buildDayDraft(options: {
       const activity = options.activities.find((item) => item.activity.activityId === last.activityId)!.activity;
       const stay = options.stays?.get(last.activityId) ?? activity.stayMinutes;
       const arrival = last.startsAt + stay + Math.ceil(route.durationSeconds / 60) + problem.input.bufferMinutes;
-      const target = arrival >= 1440 ? "次日 " + dayTime(arrival % 1440) : dayTime(arrival);
+      const target = arrivalTimeLabel(arrival);
       assumptions.unshift(arrival > problem.input.window.endsAt
         ? "保留游玩时间后预计 " + target + " 才能到达终点，超过截止 " + dayTime(problem.input.window.endsAt) + "，返程自行安排。"
         : "游玩时段与返程无法同时满足，返程自行安排。");

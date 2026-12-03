@@ -6,6 +6,7 @@ import { Badge } from "../_ui/badge";
 import { Button } from "../_ui/button";
 import { Card, CardBody, CardFooter, CardHeader, CardTitle } from "../_ui/card";
 import { PlanTimeline } from "./plan-card";
+import { MODE_STYLE } from "./plan-card";
 import type { OutingChangeView, OutingDayPartView, OutingDayView } from "./view-models";
 
 const MODE = { train: { label: "高铁/火车", icon: TrainFront }, flight: { label: "航班", icon: Plane }, other: { label: "交通", icon: ArrowRight } } as const;
@@ -71,7 +72,7 @@ function Part({ part, date }: { part: OutingDayPartView; date: string }) {
     return (
       <p className="tabular flex items-center gap-2 rounded-(--radius-field) bg-sunken px-3.5 py-2.5 text-sm text-ink-soft">
         <ArrowRight className="size-4 shrink-0 text-ink-faint" />
-        {part.departAt} 从{part.from}直接去{part.to}，约 {part.arriveAt} 到
+        {part.departAt} 从{part.from}{part.mode ? `（${MODE_STYLE[part.mode].label}）` : ""}前往{part.to}，约 {part.arriveAt} 到
       </p>
     );
   }

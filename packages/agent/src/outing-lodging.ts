@@ -34,6 +34,29 @@ export { isLodgingCategory };
 
 const RADII = [3000, 10_000] as const;
 const CANDIDATES = 2;
+/** 兴趣定位跳过明显非活动场所（生活服务/住宅/政府/停车场/金融/企业旅行社/公厕等）。 */
+const NON_VENUE_PREFIX = /^(?:07|12|13|1509|16|17|18|19|20)/;
+const NON_VENUE_NAME = /(?:地下|地面|地上)?停车场|\(出入口\)|(?:公厕|公共厕所|洗手间|卫生间)$/;
+/** 住宿搜索排除混入住宿大类的住宅小区或非正规旅宿。 */
+const UNSUITABLE_LODGING_NAME = /小区|宿舍|公寓楼|洗浴|汗蒸|足浴|棋牌|网咖|钟点房|月子中心|养老院|招待所/;
+/** 纯兴趣定位存在多点时，超过 12 公里且其余兴趣都在 10 公里以内的远郊景点不再把住处拉出主城。 */
+const SUBURBAN_OUTLIER_METERS = 12_000;
+const NEAR_STATION_METERS = 10_000;
+
+function isVenueForInterestCenter(item: PlaceSummary): boolean {
+  if (isLodgingCategory(item.categoryCode)) return false;
+  if (NON_VENUE_NAME.test(item.name)) return false;
+  if (item.categoryCode) {
+    const codes = item.categoryCode.split("|");
+    if (codes.every((code) => NON_VENUE_PREFIX.test(code))) return false;
+  }
+  return true;
+}
+
+function preferSuitableLodging(items: readonly PlaceSummary[]): PlaceSummary[] {
+  const clean = items.filter((item) => !UNSUITABLE_LODGING_NAME.test(item.name));
+  return clean.length ? clean : [...items];
+}
 
 type Search = Pick<MobilityProvider, "searchPlaces">;
 
@@ -111,6 +134,9 @@ async function centerOf(
     .filter((visit) => keys.includes(visit.key) && visit.place.place.cityAdcode === segment.city)
     .map((visit) => visit.place.place.location);
   if (points.length) return { point: averageOf(points), source: "visits" };
+  const station = input.transports.find((ride) => days.includes(ride.day) && ride.to.place.cityAdcode === segment.city) ??
+    input.transports.find((ride) => days.includes(ride.day) && ride.from.place.cityAdcode === segment.city);
+  const stationPlace = station ? (station.to.place.cityAdcode === segment.city ? station.to : station.from) : null;
   // V3.4（stages/V3.4.md §3.7）：没有具体地点、只有兴趣（“看熊猫”）时，每个兴趣在当晚城市按相关度搜一次，取第一个结果
   // 的坐标求平均。这些结果只用来定位，不存、不排进方案；每天都要的兴趣（“每晚喝一杯”）说明不了去哪，不算。
   const interestIds = allocation.days.filter((entry) => days.includes(entry.day)).flatMap((entry) => entry.interests);
@@ -121,18 +147,22 @@ async function centerOf(
     const found: GeoPoint[] = [];
     for (const text of texts) {
       const reply = await provider.searchPlaces({ query: text, scope: { kind: "city", cityAdcode: segment.city }, limit: 5 }, { signal }).catch(() => null);
-      const first = reply?.status === "ok"
-        ? reply.data.items.find((item) => item.cityAdcode === segment.city && !isLodgingCategory(item.categoryCode))
-        : undefined;
+      const inCity = reply?.status === "ok"
+        ? reply.data.items.filter((item) => item.cityAdcode === segment.city && !isLodgingCategory(item.categoryCode))
+        : [];
+      const first = inCity.find(isVenueForInterestCenter) ?? inCity[0];
       if (first) found.push(first.location);
     }
-    if (found.length) return { point: averageOf(found), source: "interests" };
+    if (found.length) {
+      const anchor = stationPlace?.place.location;
+      const nearby = anchor && found.length >= 2 && found.some((point) => straightMeters(anchor, point) > SUBURBAN_OUTLIER_METERS)
+        ? found.filter((point) => straightMeters(anchor, point) <= NEAR_STATION_METERS)
+        : [];
+      return { point: averageOf(nearby.length ? nearby : found), source: "interests" };
+    }
   }
-  const station = input.transports.find((ride) => days.includes(ride.day) && ride.to.place.cityAdcode === segment.city) ??
-    input.transports.find((ride) => days.includes(ride.day) && ride.from.place.cityAdcode === segment.city);
-  if (station) {
-    const place = station.to.place.cityAdcode === segment.city ? station.to : station.from;
-    return { point: place.place.location, source: "station" };
+  if (stationPlace) {
+    return { point: stationPlace.place.location, source: "station" };
   }
   const end = frames.find((frame) => frame.day === segment.nights[0])?.end;
   return end && end.place.cityAdcode === segment.city ? { point: end.place.location, source: "end" } : null;
@@ -142,8 +172,8 @@ async function centerOf(
 async function cityLodging(city: string, provider: Search, signal: AbortSignal): Promise<PlanningPlace[]> {
   const reply = await provider.searchPlaces({ query: "酒店", scope: { kind: "city", cityAdcode: city }, limit: 10 }, { signal }).catch(() => null);
   if (reply?.status !== "ok") return [];
-  return reply.data.items
-    .filter((item) => item.cityAdcode === city && isLodgingCategory(item.categoryCode))
+  const inCity = reply.data.items.filter((item) => item.cityAdcode === city && isLodgingCategory(item.categoryCode));
+  return preferSuitableLodging(inCity)
     .slice(0, 1 + CANDIDATES)
     .map((item) => ({ place: item, evidence: reply.evidence }));
 }
@@ -166,8 +196,9 @@ async function nearbyLodging(center: GeoPoint, city: string | undefined, provide
   for (const radiusMeters of RADII) {
     const reply = await provider.searchPlaces({ query: "酒店", scope: { kind: "nearby", center, radiusMeters }, limit: 5 }, { signal }).catch(() => null);
     if (reply?.status !== "ok") return [];
-    const found = reply.data.items
-      .filter((item) => isLodgingCategory(item.categoryCode) && (!city || item.cityAdcode === city))
+    const raw = reply.data.items
+      .filter((item) => isLodgingCategory(item.categoryCode) && (!city || item.cityAdcode === city));
+    const found = preferSuitableLodging(raw)
       .sort((a, b) => straightMeters(center, a.location) - straightMeters(center, b.location))
       .map((place) => ({ place, evidence: reply.evidence }));
     if (found.length) return found;

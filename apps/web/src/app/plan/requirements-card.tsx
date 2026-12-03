@@ -121,6 +121,11 @@ export function RequirementsCard({
 }) {
   const ready = card.missing.length === 0;
   const allocated = !card.outing || (card.outing.dates?.days ?? 0) <= 1 || !!card.outing.allocation;
+  const departure = card.outing?.transports.find((ride) => ride.day === 1);
+  const firstDate = card.outing?.dates?.from;
+  const actualStart = (firstDate && card.outing?.dayBoundaries?.[firstDate]?.start) || card.start;
+  const startsAtStation = actualStart.status === "bound" && departure?.from.status === "bound" &&
+    actualStart.placeId === departure.from.placeId;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -188,12 +193,17 @@ export function RequirementsCard({
         <div className="space-y-2">
           <PlaceRow
             icon={<Navigation />}
-            label={card.outing?.startAt ? `出发 · ${card.outing.startAt}` : "出发"}
-            place={card.start}
+            label={card.outing ? `实际出发地${card.outing.startAt ? ` · ${card.outing.startAt}` : ""}` : "出发"}
+            place={actualStart}
             onChoose={(placeId) => onChoosePlace?.("start", placeId)}
             onUseLocation={onUseLocation}
             locating={locating}
           />
+          {startsAtStation && onEdit && (
+            <p className="pl-11 text-xs leading-5 text-ink-soft">
+              当前从车站开始。要安排去车站的路，请在「选择起终点和时间」里选实际出发地点。
+            </p>
+          )}
           {card.visits.map((visit) => (
             <VisitRow
               key={visit.key}
@@ -565,7 +575,7 @@ function OutingAllocation({
               <p className="text-xs text-ink-soft">{entry.label}{entry.reason ? ` · ${entry.reason}` : ""}</p>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {entry.items.length ? entry.items.map((item) => (
-                  <span key={item.target} className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-1 text-sm">
+                  <span key={item.target} className="inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/78 px-2.5 py-1 text-sm text-ink shadow-[0_1px_4px_-2px_rgb(22_30_49/0.1)]">
                     {item.kind === "visit" ? <MapPin className="size-3.5 text-lake-600" /> : <Tag className="size-3.5 text-lake-600" />}
                     {item.name}
                     {onAllocate && days > 1 && (
@@ -697,7 +707,7 @@ function VisitRow({
 }
 
 const fieldClass = cn(
-  "h-8 rounded-lg border border-line bg-surface px-2 text-sm text-ink",
+  "h-8 rounded-lg border border-white/80 bg-white/80 px-2 text-sm text-ink shadow-[0_1px_4px_-2px_rgb(22_30_49/0.08)] backdrop-blur-sm",
   "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-lake-600",
 );
 
@@ -736,7 +746,7 @@ function Segmented<T extends string>({
           onClick={() => option !== value && onChange(option)}
           className={cn(
             "h-7 rounded-full px-2.5 text-xs font-medium transition-colors",
-            value === option ? "bg-surface text-ink shadow-card" : "text-ink-soft hover:text-ink",
+            value === option ? "bg-white/92 text-ink shadow-card ring-1 ring-ink/[0.06]" : "text-ink-soft hover:text-ink",
           )}
         >
           {label}
@@ -783,7 +793,7 @@ export function SupersededCard({ card }: { card: RequirementsCardView }) {
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className="rounded-(--radius-field) border border-line bg-surface/60">
+    <div className="rounded-(--radius-field) border border-white/75 bg-white/52 backdrop-blur-sm">
       <button
         type="button"
         onClick={() => setOpen(!open)}
@@ -846,7 +856,7 @@ function PlaceValue({
             type="button"
             onClick={() => onChoose(choice.placeId)}
             className={cn(
-              "rounded-full border border-line bg-surface px-3 py-1.5 text-left text-sm transition-colors",
+              "rounded-full border border-white/80 bg-white/75 px-3 py-1.5 text-left text-sm backdrop-blur-sm transition-colors",
               "hover:border-lake-500 hover:bg-lake-50",
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lake-600",
             )}
@@ -871,7 +881,7 @@ function SwapStation({ label, choices, onChoose }: { label: string; choices: rea
           type="button"
           onClick={() => onChoose(choice.placeId)}
           className={cn(
-            "rounded-full border border-line bg-surface px-2.5 py-1 transition-colors",
+            "rounded-full border border-white/80 bg-white/75 px-2.5 py-1 backdrop-blur-sm transition-colors",
             "hover:border-lake-500 hover:bg-lake-50",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lake-600",
           )}
@@ -958,3 +968,4 @@ function TravelRow({ travel, editing, onEdit }: { travel: TravelView; editing: b
     </div>
   );
 }
+

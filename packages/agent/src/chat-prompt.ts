@@ -1,4 +1,5 @@
 import { ChatRunError, type ChatDecisionContext } from "./chat-contracts";
+import { chatPrefixContext, contextCacheLayout, type ContextCacheLayout } from "./context-layout";
 
 export const CHAT_PROMPT_VERSION = "chat-turn.v6";
 
@@ -248,11 +249,13 @@ export const CHAT_OUTING_RULES = `Outing (V2.11): the user chose 出游 on the p
   addTransports: [{"date":"YYYY-MM-DD","mode":"train|flight|other","from":{"candidate":"c1"},"to":{"candidate":"c2"},"departAt":"08:00","arriveAt":"11:00","arriveDay":"same|next"}]
   ("date" is the day it runs; the code works out which day of the trip that is)
   updateTransports: [{"id":"t1","departAt":"15:00"}]   removeTransports: ["t1"]
-  start / end: where the trip starts and ends (end empty = finish at the last stop; an overnight hotel is a possible start the next morning).
+  start / end: where the traveller actually sets out and finishes. Use current only if they want to leave from their location. A station named with a ticket goes in the ride, not in start or end unless they actually start or finish there. A departure on a ticket goes in departAt, not startAt.
+  Use set_city for the sightseeing destination. Keep a different city for the actual starting place or departure station. If a station, the transport mode, or the destination contradicts what they said, ask for the exact city or station before confirming it.
   addVisits [{..., "day":2}] pins a place to a day (a fixed one needs "day" and its times).
   addInterests [{"text":"喝一杯","when":"evening","perDay":true}] for every day; {"text":"吃海鲜","cityName":"成都"} keeps it to a city;
   {"day":2} pins it to a day.
 - Every train or flight they mention goes in addTransports, even with no station or time yet (from / to null); never only in notes.
+- "坐高铁去" describes the outbound ride only. Add a return ride only if requested. The arrival station belongs in the ride.to field; leave the outing end open unless the traveller specifies where to finish. Summarize only rides on the card.
 - Stations, airports and hotels are places: search_place them, with "city" when it is not the card's city
   ({"action":"search_place","mention":"高铁站","city":"成都","purpose":"visit"}). If they named only a city for a train or a
   flight, search "高铁站" (高铁、动车), "火车站" or "机场" in that city, never the city name itself; with two or more, use choose.
@@ -317,8 +320,12 @@ export function chatSystemPrompt(context: ChatDecisionContext, parts: ChatPrompt
 }
 
 /** 对完整 JSON 按 UTF-8 字节限长；中文字符不能用字符串长度代替字节数，也不静默截断约束。 */
-export function serializeChatContext(context: ChatDecisionContext, maximumBytes: number): string {
-  const serialized = JSON.stringify(context);
+export function serializeChatContext(
+  context: ChatDecisionContext,
+  maximumBytes: number,
+  layout: ContextCacheLayout = contextCacheLayout(),
+): string {
+  const serialized = JSON.stringify(layout === "prefix" ? chatPrefixContext(context) : context);
   if (new TextEncoder().encode(serialized).byteLength > maximumBytes) throw new ChatRunError("context_limit");
   return serialized;
 }

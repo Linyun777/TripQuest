@@ -6,7 +6,8 @@ import { createDayPlanningRunner } from "../day-graph";
 import { createDayScriptedModel } from "../day-scripted";
 import { generateWithState, type OutingReviewOutcome } from "../outing-graph";
 import { generateOuting, type OutingInput } from "../outing-generate";
-import { checkFixes, reviewFindings, type ReviewFix, type ReviewRequest } from "../outing-review";
+import { checkFixes, proposeFixes, reviewContext, reviewFindings, sameInterest, stopsOf, type ReviewFix, type ReviewRequest } from "../outing-review";
+import { AgentRun, MemoryRunSink, runIn } from "../runs";
 
 /**
  * V3.2 出游审查（stages/V3.2.md §6）：代码找问题（含不该报的）、修改检查、直接修改变好才留下 / 变差退回、轮数上限、
@@ -101,12 +102,16 @@ describe("V3.2 outing review", () => {
     ]);
   });
 
-  it("keeps a direct fix that makes the trip better, and says so on the day", async () => {
+  it.each(["off", "dag"])("keeps an improving direct fix with outing parallelism %s", async (parallel) => {
     vi.stubEnv("OUTING_REVIEW", "on");
+    vi.stubEnv("OUTING_PARALLEL", parallel);
+    vi.stubEnv("OUTING_PARALLEL_CONCURRENCY", "3");
     const script = reviewer({ fixes: [fix({ action: "move_visit", visit: "v2", toDay: 1 })] });
     let outcome: OutingReviewOutcome | null = null;
     const shown: number[] = [];
-    const { state, generated } = await generateWithState(busy, busySplit, { runner: runner(), provider, now, reviewer: script.request }, {
+    const sink = new MemoryRunSink();
+    const root = AgentRun.root({ trigger: "outing_generate", sink });
+    const { state, generated } = await runIn(root, () => generateWithState(busy, busySplit, { runner: runner(), provider, now, reviewer: script.request }, {
       signal: signal(),
       onDay: (day) => {
         shown.push(day.day);
@@ -114,12 +119,14 @@ describe("V3.2 outing review", () => {
       onReview: (given) => {
         outcome = given;
       },
-    });
+    }), () => ({ status: "ok" }));
     expect(state.allocation!.days.map((day) => day.visits)).toEqual([["v1", "v2"], ["v3", "v4", "v5"]]);
     expect(outcome!.applied).toEqual([expect.objectContaining({ action: "move_visit" })]);
     expect(generated.find((day) => day.day === 1)!.reviewNote).toMatch(/^审查后调整：演示公园步行街从第 2 天挪到第 1 天/);
     // 页面只看到审查后的各天，每天一次。
     expect(shown).toEqual([1, 2]);
+    const waves = sink.steps.filter((step) => step.name === "outing:plan_day").map((step) => step.summary.days ?? [step.summary.day]);
+    expect(waves).toEqual(parallel === "dag" ? [[1, 2], [1, 2]] : [[1], [2], [1], [2]]);
     // 审查 Agent 只看到结构：没有坐标、地址。
     expect(JSON.stringify(script.calls[0])).not.toMatch(/longitude|address|虚构/);
   });
@@ -189,5 +196,103 @@ describe("V3.2 outing review", () => {
     expect(reviewed.state.reviewed).toBe(false);
     expect(reviewed.generated.map((day) => day.discovered)).toEqual(plain.map((day) => day.discovered));
     expect(reviewed.generated.map((day) => day.result.status)).toEqual(plain.map((day) => day.result.status));
+  });
+
+  it("treats openArrival last stops by their estimated stay instead of zero duration in reviewFindings and stopsOf", async () => {
+    const openEndInput: OutingInput = {
+      ...input,
+      dates: { from: "2026-10-15", to: "2026-10-15" },
+      endPolicy: "last",
+      lodging: [],
+      visits: [
+        { key: "v1", place: at("DEMO-MUSEUM-A"), role: "required", stayMinutes: 180, floor: 60 },
+        { key: "v2", place: at("DEMO-PARK"), role: "required", stayMinutes: 210, floor: 60 },
+      ],
+    };
+    const openSplit: Allocation = { days: [{ day: 1, visits: ["v1", "v2"], interests: [] }] };
+    const days = await generateOuting(openEndInput, openSplit, { runner: runner(), provider, now }, { signal: signal() });
+    const day = days[0]!;
+    expect(day.result.status).toBe("draft");
+    if (day.result.status !== "draft") throw new Error("expected draft");
+    const planPart = day.result.parts.find((part) => part.kind === "plan");
+    expect(planPart?.kind).toBe("plan");
+    if (planPart?.kind !== "plan") throw new Error("expected plan part");
+    const lastActivity = planPart.draft.activities.at(-1)!;
+    expect(lastActivity.openArrival).toBe(true);
+    // 末站到达后按估计停留 210 分钟算完离 18:00 不足 3 小时，不能再误报 idle。
+    expect(reviewFindings(openEndInput, openSplit, days)).toEqual([]);
+    const stops = stopsOf(openEndInput, day);
+    expect(stops.at(-1)!.endsAt).toBe(Math.min(24 * 60, lastActivity.startsAt + lastActivity.stayMinutes));
+    const context = reviewContext(openEndInput, openSplit, days, []);
+    expect(context.days[0]!.stops.at(-1)!.to).not.toBe(context.days[0]!.stops.at(-1)!.from);
+
+    // 末站开放到达且靠近时间窗末尾（16:00 以后到达 16:30 截止窗）时，不因为到达晚于 window-30m 而误报 overloaded。
+    const lateOpenInput: OutingInput = {
+      ...openEndInput,
+      dailyWindow: { startsAt: "13:00", endsAt: "16:30" },
+      visits: [
+        { key: "v1", place: at("DEMO-MUSEUM-A"), role: "fixed", stayMinutes: 140, startsAt: "13:30", endsAt: "15:50", day: 1 },
+        { key: "v2", place: at("DEMO-PARK"), role: "required", stayMinutes: 120, floor: 60 },
+      ],
+    };
+    const lateSplit: Allocation = { days: [{ day: 1, visits: ["v1", "v2"], interests: [] }] };
+    const lateDays = await generateOuting(lateOpenInput, lateSplit, { runner: runner(), provider, now }, { signal: signal() });
+    expect(lateDays[0]!.result.status).toBe("draft");
+    if (lateDays[0]!.result.status !== "draft") throw new Error("expected late draft");
+    const latePlan = lateDays[0]!.result.parts.find((part) => part.kind === "plan");
+    expect(latePlan?.kind === "plan" && latePlan.draft.activities.at(-1)?.openArrival).toBe(true);
+    expect(latePlan?.kind === "plan" && latePlan.draft.endArrival).toBeGreaterThan(16 * 60);
+    expect(reviewFindings(lateOpenInput, lateSplit, lateDays).filter((item) => item.kind === "overloaded")).toEqual([]);
+  });
+
+  it("rejects synonym interests with city prefixes or verbs, and normalizes harmless reviewer format quirks", async () => {
+    expect(sameInterest("吃火锅", "品尝成都火锅", ["成都"])).toBe(true);
+    expect(sameInterest("看熊猫", "去成都看大熊猫", ["成都"])).toBe(true);
+    expect(sameInterest("逛老街", "逛成都老街", ["成都"])).toBe(true);
+    expect(sameInterest("吃火锅", "逛老街", ["成都"])).toBe(false);
+    expect(sameInterest("喝茶", "喝下午茶", ["成都"])).toBe(false);
+
+    const days = await generateOuting(input, split, { runner: runner(), provider, now }, { signal: signal() });
+    const findings = reviewFindings(input, split, days);
+    const chengduInput: OutingInput = {
+      ...input,
+      transports: [{
+        day: 1,
+        mode: "train",
+        from: { ...at("DEMO-START"), place: { ...at("DEMO-START").place, name: "杭州东站" } },
+        to: { ...at("DEMO-FOOD"), place: { ...at("DEMO-FOOD").place, name: "成都东站" } },
+        departAt: "09:00",
+        arriveAt: "10:00",
+        arriveDay: "same",
+      }],
+      interests: [{ id: "i1", text: "吃火锅" }, { id: "i2", text: "看熊猫" }],
+    };
+    const checked = checkFixes([
+      fix({ action: "add_interest", day: 1, text: "品尝成都火锅" }),
+      fix({ action: "add_interest", day: 1, text: "去成都看大熊猫" }),
+      fix({ action: "add_interest", day: 1, text: "逛成都老街" }),
+    ], { input: chengduInput, allocation: split, days, findings });
+    expect(checked.rejected.map((item) => item.why)).toEqual(["already_on_card", "already_on_card"]);
+    expect(checked.suggestions).toEqual([expect.objectContaining({ action: "add_interest", text: "逛成都老街" })]);
+
+    // actions 别名、when: null、字符串天数、超长理由宽容规整，无需触发 invalid_review 打回重试。
+    const quirks = reviewer({
+      actions: [{
+        action: "add_interest",
+        day: "1",
+        text: "喝杯咖啡",
+        when: null,
+        reason: "第 1 天下午空着".repeat(15),
+      }],
+    });
+    const proposed = await proposeFixes(
+      quirks.request,
+      reviewContext(input, split, days, findings),
+      (fixes) => checkFixes(fixes, { input, allocation: split, days, findings }),
+      signal(),
+    );
+    expect(proposed.requests).toBe(1);
+    expect(proposed.repairs).toBe(0);
+    expect(proposed.checked.suggestions).toEqual([expect.objectContaining({ action: "add_interest", day: 1, text: "喝杯咖啡" })]);
   });
 });

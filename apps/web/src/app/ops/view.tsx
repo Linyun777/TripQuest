@@ -35,7 +35,9 @@ import { Badge } from "../_ui/badge";
 import { BrandMark } from "../_ui/brand";
 import { Button } from "../_ui/button";
 import { cn } from "../_ui/cn";
+import { usePlanMode } from "../_ui/mode";
 import { EASE_OUT, SPRING_BOUNCY } from "../_ui/motion";
+import { SkyBackdrop } from "../_ui/sky-backdrop";
 import type { fixedExpenses } from "../deployment/fixed-expenses";
 import {
   beijingDate,
@@ -915,13 +917,15 @@ function UserDetailView({
       new URLSearchParams({ userId: user.id, status, seconds, after: cursor, day: date }),
   );
 
+  const { mode } = usePlanMode();
   const u = userUsage.data;
 
   return (
-    <div className="min-h-dvh bg-paper text-ink">
+    <div data-mode={mode} className="relative min-h-dvh text-ink">
+      <SkyBackdrop mode={mode} subtle />
       <OpsHeader at={userRuns.at ?? userUsage.at} backLabel="返回用户列表" onBack={onBack} />
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 pb-20 sm:px-8">
+      <main className="relative z-10 mx-auto max-w-6xl space-y-6 px-4 py-6 pb-20 sm:px-8">
         {(userUsage.error || userRuns.error) && (
           <div
             role="alert"
@@ -1095,6 +1099,7 @@ export function Operations() {
   const [feedbackStatus, setFeedbackStatus] = useState<FeedbackStatusFilter>("open");
   const [feedbackCategory, setFeedbackCategory] = useState<FeedbackCategoryFilter>("all");
   const reduced = useReducedMotion();
+  const { mode } = usePlanMode();
 
   const usersState = useRead<UsersSnapshot>(
     selectedRun ? null : "/api/ops/users" + (date ? "?" + new URLSearchParams({ day: date }) : ""),
@@ -1139,13 +1144,14 @@ export function Operations() {
 
   if (selectedRun) {
     return (
-      <div className="min-h-dvh bg-paper text-ink">
+      <div data-mode={mode} className="relative min-h-dvh text-ink">
+        <SkyBackdrop mode={mode} subtle />
         <OpsHeader
           at={detail.at}
           backLabel={selectedUser ? `返回 ${selectedUser.displayUsername}` : "费用与运行"}
           onBack={() => setSelectedRun(undefined)}
         />
-        <main className="mx-auto max-w-4xl space-y-5 px-4 py-6 pb-16 sm:px-8">
+        <main className="relative z-10 mx-auto max-w-4xl space-y-5 px-4 py-6 pb-16 sm:px-8">
           {detail.error && (
             <div
               role="alert"
@@ -1203,7 +1209,8 @@ export function Operations() {
         : usersState.error;
 
   return (
-    <div className="min-h-dvh bg-paper text-ink">
+    <div data-mode={mode} className="relative min-h-dvh text-ink">
+      <SkyBackdrop mode={mode} subtle />
       <OpsHeader
         at={
           tab === "overview"
@@ -1216,7 +1223,7 @@ export function Operations() {
         backLabel="我的账号"
       />
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 pb-20 sm:px-8 md:py-7">
+      <main className="relative z-10 mx-auto max-w-6xl space-y-6 px-4 py-6 pb-20 sm:px-8 md:py-7">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <h1 className="text-2xl font-semibold text-ink sm:text-3xl">费用与运行</h1>

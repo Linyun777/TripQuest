@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, MapPin, Search } from "lucide-react";
+import { Check, ChevronDown, LocateFixed, MapPin, Search } from "lucide-react";
 import { Button } from "../_ui/button";
 import { mountPlanningMap, updateMapOverlays, type AmapApi, type AmapInstance, type MapClickEvent } from "../journeys/amap-loader";
-import { openBoundaryMap, pickBoundaryAtPoint, searchBoundaryPlaces } from "./boundary-search";
+import { locateBoundaryPlace, openBoundaryMap, pickBoundaryAtPoint, searchBoundaryPlaces } from "./boundary-search";
 
 type Area = Extract<Awaited<ReturnType<typeof openBoundaryMap>>, { city: object }>;
 type Choices = Extract<Awaited<ReturnType<typeof searchBoundaryPlaces>>, { items: unknown }>;
@@ -59,13 +59,15 @@ function PickerMap({ area, items, selected, onPick, onSelect }: {
   </div>;
 }
 
-export function BoundaryPicker({ initialCity, initialLabel, multipleCities, onConfirm }: {
-  initialCity: string; initialLabel: string; multipleCities: boolean; onConfirm: (pick: BoundaryChoice) => void;
+export function BoundaryPicker({ initialCity, initialLabel, multipleCities, allowLocation, onConfirm }: {
+  initialCity: string; initialLabel: string; multipleCities: boolean; allowLocation: boolean; onConfirm: (pick: BoundaryChoice) => void;
 }) {
   const [city, setCity] = useState(initialCity);
   const [cityInput, setCityInput] = useState("");
   const [changeCity, setChangeCity] = useState(false);
   const [area, setArea] = useState<Area | null>(null);
+  const [locatedArea, setLocatedArea] = useState<Area | null>(null);
+  const [locating, setLocating] = useState(false);
   const [areaError, setAreaError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
@@ -93,18 +95,21 @@ export function BoundaryPicker({ initialCity, initialLabel, multipleCities, onCo
     }).catch(() => { if (current) setAreaError("城市地图暂时无法加载。"); });
     return () => { current = false; invalidate(); };
   }, [city, attempt, invalidate]);
-  const code = area?.city.adcode ?? (/^\d{6}$/.test(city) ? city : "");
-  const cityLabel = area?.city.name ?? (/^\d{6}$/.test(city) ? initialLabel : city);
+  const displayedArea = locatedArea ?? area;
+  const code = displayedArea?.city.adcode ?? (/^\d{6}$/.test(city) ? city : "");
+  const cityLabel = displayedArea?.city.name ?? (/^\d{6}$/.test(city) ? initialLabel : city);
   const chosen = items.find((item) => item.id === selected);
   function clearResults() {
     invalidate();
     searched.current = "";
+    setLocating(false);
     setItems(empty);
     setSelected("");
     setStatus("");
   }
   async function lookup(request: () => ReturnType<typeof searchBoundaryPlaces> | ReturnType<typeof pickBoundaryAtPoint>, tapped: boolean) {
     const nonce = invalidate();
+    setLocating(false);
     if (tapped) searched.current = "";
     setSelected("");
     setItems(empty);
@@ -123,6 +128,41 @@ export function BoundaryPicker({ initialCity, initialLabel, multipleCities, onCo
       }
     }
   }
+  async function locate() {
+    clearResults();
+    if (!window.isSecureContext || !navigator.geolocation) {
+      setStatus("当前页面无法获取位置，可以搜索或在地图上选点。");
+      return;
+    }
+    const nonce = version.current;
+    setLocating(true);
+    setStatus("正在获取当前位置…");
+    try {
+      const { coords } = await new Promise<GeolocationPosition>((resolve, reject) =>
+        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10_000, maximumAge: 30_000 }));
+      if (version.current !== nonce) return;
+      const result = await locateBoundaryPlace(coords.longitude, coords.latitude, multipleCities ? undefined : code);
+      if (version.current !== nonce) return;
+      if (!result.items) {
+        setStatus(result.error);
+        return;
+      }
+      setLocatedArea(result.area);
+      setQuery("");
+      setChangeCity(false);
+      setItems(result.items);
+      setSelected(result.items[0].id);
+      setStatus("已找到附近地点，请确认后使用。");
+    } catch (error) {
+      if (version.current === nonce) {
+        setStatus(error && typeof error === "object" && "code" in error && error.code === 1
+          ? "浏览器未允许定位，可以搜索或在地图上选点。"
+          : "暂时无法定位，请重试或手动选点。");
+      }
+    } finally {
+      if (version.current === nonce) setLocating(false);
+    }
+  }
   function search(text: string) {
     const keyword = text.trim();
     if (!keyword || !code || composing.current || searched.current === keyword) return;
@@ -134,7 +174,7 @@ export function BoundaryPicker({ initialCity, initialLabel, multipleCities, onCo
     if (!composing.current && text.trim().length >= 2 && code) timer.current = setTimeout(() => search(text), 550);
   }
   function reload(next: string) {
-    clearResults(); setArea(null); setAreaError(""); setQuery(""); setChangeCity(false);
+    clearResults(); setLocatedArea(null); setArea(null); setAreaError(""); setQuery(""); setChangeCity(false);
     setCity(next); setAttempt((n) => n + 1);
   }
   return <div className="space-y-3">
@@ -156,7 +196,13 @@ export function BoundaryPicker({ initialCity, initialLabel, multipleCities, onCo
         onChange={(e) => setCityInput(e.target.value)} />
       <Button type="submit" size="sm" disabled={!cityInput.trim()}>切换城市</Button>
     </form>}
-    {area ? <PickerMap key={area.city.adcode} area={area} items={items} selected={selected} onSelect={setSelected}
+    {allowLocation && (
+      <Button type="button" size="sm" variant="secondary" disabled={locating || (!multipleCities && !code)} onClick={() => void locate()}>
+        <LocateFixed className="size-4" />
+        {locating ? "正在定位…" : "使用当前位置"}
+      </Button>
+    )}
+    {displayedArea ? <PickerMap key={displayedArea.city.adcode + (locatedArea ? ":located" : "")} area={displayedArea} items={items} selected={selected} onSelect={setSelected}
       onPick={(lng, lat) => void lookup(() => pickBoundaryAtPoint(lng, lat, code), true)} />
       : areaError ? <p role="status" className="text-sm text-ink-soft">{areaError} <button type="button" className="underline" onClick={() => reload(city)}>重试</button></p>
       : <div className="grid h-52 place-items-center rounded-xl bg-sunken text-sm text-ink-soft">正在打开城市地图…</div>}

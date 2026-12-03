@@ -1,4 +1,4 @@
-import { AgentRun, MemoryRunSink, runIn } from "@tripquest/agent/runs";
+import { AgentRun, MemoryRunSink, runIn, type StepRecord } from "@tripquest/agent/runs";
 
 /**
  * V3.0 评测报告按 Agent 汇总（stages/V3.0.md §3.6）：每题在一个 eval 根运行里跑，记录器用内存版；跑完按 Agent
@@ -36,11 +36,17 @@ export function repairTraces(): readonly RepairTrace[] {
   return traces;
 }
 
-export async function evalCase<T>(suite: string, caseId: string, operation: () => Promise<T>): Promise<T> {
+export async function evalCase<T>(
+  suite: string,
+  caseId: string,
+  operation: () => Promise<T>,
+  withTelemetry?: (result: T, steps: readonly StepRecord[]) => T,
+): Promise<T> {
   const sink = new MemoryRunSink();
   const root = AgentRun.root({ trigger: "eval", sink, attributes: { suite, caseId } });
   try {
-    return await runIn(root, operation, () => ({ status: "ok" }));
+    const result = await runIn(root, operation, () => ({ status: "ok" }));
+    return withTelemetry ? withTelemetry(result, sink.steps) : result;
   } finally {
     const byAgent = new Map<string, { runs: number; failed: number; fallbacks: number; model: number; input: number; output: number; ms: number }>();
     const agentOf = new Map(sink.runs.map((run) => [run.id, run.parentId === null ? "(none)" : run.agent]));

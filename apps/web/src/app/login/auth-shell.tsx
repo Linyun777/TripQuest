@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { BrandMark } from "../_ui/brand";
 import { Reveal } from "../_ui/reveal";
+import { SkyBackdrop } from "../_ui/sky-backdrop";
 import { HomePreview } from "../home-preview";
 
 /**
@@ -10,13 +11,9 @@ import { HomePreview } from "../home-preview";
  */
 export function AuthShell({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
-    <div className="relative min-h-dvh overflow-hidden bg-paper">
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="morandi-drift absolute -left-24 -top-28 h-[480px] w-[540px] rounded-full bg-[#b9ced1]/55 blur-[95px]" />
-        <div className="morandi-drift-alt absolute -right-20 top-10 h-[420px] w-[480px] rounded-full bg-[#e3d3c6]/58 blur-[100px]" />
-        <div className="morandi-drift absolute bottom-0 left-1/3 h-[340px] w-[420px] rounded-full bg-[#c8d5ce]/42 blur-[110px]" />
-      </div>
-      <div className="relative mx-auto flex min-h-dvh max-w-5xl flex-col px-4 sm:px-8">
+    <div className="relative min-h-dvh overflow-hidden">
+      <SkyBackdrop mode="daily" />
+      <div className="relative z-10 mx-auto flex min-h-dvh max-w-5xl flex-col px-4 sm:px-8">
         <header className="flex h-16 shrink-0 items-center">
           <Link href="/" className="flex items-center gap-2.5" aria-label="TripQuest">
             <BrandMark size="md" />

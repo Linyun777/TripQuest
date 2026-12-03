@@ -158,6 +158,54 @@ describe("V3.1 outing graph", () => {
     ]);
   });
 
+  it("short-circuits remaining days and review when daily live_budget quota is exhausted without hitting root budget", async () => {
+    let runnerCalls = 0;
+    let reviewerCalls = 0;
+    const quotaRunner: DayPlanningRunner = {
+      run: async (problem) => {
+        runnerCalls += 1;
+        return {
+          runId: problem.runId,
+          counts: { model: 0, searches: 0, tries: 0, routes: 0, semanticRepairs: 0 },
+          elapsedMs: 0,
+          usage: null,
+          status: "failed",
+          code: "live_budget",
+        };
+      },
+    };
+    const seen: string[] = [];
+    const { state, generated } = await generateWithState(
+      input,
+      allocation,
+      {
+        runner: quotaRunner,
+        provider,
+        now,
+        reviewer: async () => {
+          reviewerCalls += 1;
+          return { decision: { fixes: [] }, usage: null };
+        },
+      },
+      {
+        signal: signal(),
+        onDay: (day) => {
+          seen.push(`${day.day}:${day.result.status === "failed" ? day.result.code : day.result.status}`);
+        },
+      },
+    );
+    expect(runnerCalls).toBe(1);
+    expect(reviewerCalls).toBe(0);
+    expect(seen).toEqual(["1:live_budget", "2:live_budget", "3:live_budget"]);
+    expect(generated).toHaveLength(3);
+    expect(state.stop).toBe("live_budget");
+    expect(state.days).toEqual([
+      { day: 1, status: "failed", reason: "live_budget" },
+      { day: 2, status: "skipped", reason: "live_budget" },
+      { day: 3, status: "skipped", reason: "live_budget" },
+    ]);
+  });
+
   it("sizes the shared budget by segments: a day split by a train gets a plan only for the part with places", () => {
     const train = { day: 2, mode: "train" as const, from: selection(5), to: selection(1), departAt: "13:00", arriveAt: "14:00", arriveDay: "same" as const };
     const twoDays = { ...input, dates: { from: "2026-10-15", to: "2026-10-16" }, lodging: [selection(0)] };

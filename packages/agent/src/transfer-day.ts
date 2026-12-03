@@ -1,3 +1,4 @@
+import { arrivalTimeLabel } from "@tripquest/domain";
 import { randomUUID } from "node:crypto";
 import { fingerprintRequirements, type DayDraftConfirmationSnapshot } from "@tripquest/application/day-confirmation";
 import {
@@ -12,6 +13,7 @@ import { planningRequirementsSchema, type PlanningPlace, type TravelPreference }
 import {
   checkTransferDay,
   clock,
+  estimatedRideMinutes,
   idleNotes,
   splitDay,
   type DaySegment,
@@ -64,15 +66,25 @@ export async function planTransferDay(
   dependencies: { readonly runner: DayPlanningRunner; readonly provider: Pick<MobilityProvider, "findRoutes">; readonly now: () => number },
   options: {
     readonly signal: AbortSignal;
+    /** 同波并发查兴趣时，按分段城市限制发现的地点，点名和固定地点仍照常安排。 */
+    readonly cityScopedInterests?: boolean;
     readonly onProgress?: (segment: number, progress: DayProgress) => void;
     /** 每段排好时的确认快照（保存时用）。 */
     readonly onDraftReady?: (segment: number, snapshot: DayDraftConfirmationSnapshot) => void;
   },
 ): Promise<TransferDayResult> {
+  if (options.signal.aborted) return { status: "failed", segment: -1, code: "cancelled" };
   // 过夜交通要用户在卡片上确认过（由代码挡，不靠模型）。
   const unconfirmed = input.transfers.flatMap((item, index) => (item.arriveDay === "next" && !item.overnightConfirmed ? [index] : []));
   if (unconfirmed.length) return { status: "needs_confirmation", transfers: unconfirmed };
   const split = splitDay(input);
+  // 空白票面允许估计，但不能把隔日到站的估时压缩成当日 23:59。
+  const crossesMidnight = split.transfers.find(({ transfer, departAt }) =>
+    transfer.arriveDay === "same" && !transfer.arriveAt && departAt + (estimatedRideMinutes(transfer) ?? 120) >= 1440);
+  if (crossesMidnight) return {
+    status: "no_plan", segment: -1, reason: "requirements", notes: [],
+    explanation: `从${crossesMidnight.transfer.from.place.name} ${clock(crossesMidnight.departAt)} 出发，粗估可能次日到站。请填写票面到达时间和日期。`,
+  };
   const notes = [...split.notes];
   const required = split.unplaced.visits.filter((visit) => visit.role !== "optional");
   if (required.length) {
@@ -95,6 +107,7 @@ export async function planTransferDay(
     }
   }
   for (const segment of split.segments) {
+    if (options.signal.aborted) return { status: "failed", segment: segment.index, code: "cancelled" };
     const timed = split.transfers[segment.index - 1];
     if (timed) {
       parts.push({
@@ -119,16 +132,38 @@ export async function planTransferDay(
     // 中间不排东西的一段：起止是同一个地点（起点就是车站，或终点就是到达站）时人已经在那里；只是去赶车时
     // 出门时间跟着车走（connect 里倒推）。都不按每天的出门时间算迟到。
     const samePlace = segment.start.place.ref.externalId === segment.end.place.ref.externalId;
-    const toRide = input.transfers.some((ride) => ride.from.place.ref.externalId === segment.end.place.ref.externalId);
+    const nextRide = split.transfers[segment.index];
+    const toRide = !!nextRide;
     const nothingToPlace = !segment.visits.length && !segment.interests.length;
-    if (input.explicitStart && toRide && segment.startsAt > segment.endsAt) return { status: "no_plan", segment: segment.index, reason: "late", notes, explanation: "按选定时间出发赶不上进站，请调整出发时间或车次。" };
-    if (segment.endsAt < segment.startsAt && !((samePlace || toRide) && nothingToPlace)) {
-      return { status: "no_plan", segment: segment.index, reason: "late", notes, explanation: "赶不上这段交通：出发前的时间不够进站。" };
-    }
     const endPolicy = segment.index === input.transfers.length ? input.endPolicy : undefined;
-    if (nothingToPlace && endPolicy === "last") {
+    const needsDrive = !!input.firstDriveCity && segment.start.place.cityAdcode !== input.firstDriveCity;
+    const hasRoadArrival = needsDrive && segment.end.place.cityAdcode === input.firstDriveCity;
+    if (nothingToPlace && endPolicy === "last" && !hasRoadArrival) {
+      if (needsDrive) return {
+        status: "no_plan", segment: segment.index, reason: "requirements", notes,
+        explanation: "请补上目的城市的第一站或当晚住处，才能规划从出发地点开过去的路线。",
+      };
       if (parts.length === 0 && !input.transfers.length) return { status: "no_plan", segment: segment.index, reason: "no_suitable_places", explanation: "当天没有可安排的游玩地点。", notes };
       continue;
+    }
+    if (nothingToPlace && timed && endPolicy === "prefer" && segment.startsAt >= segment.endsAt) {
+      notes.push(`车次在 ${clock(timed.arriveAt)} 抵达${timed.transfer.to.place.name}，当天游玩已截止，之后自行安排。`);
+      continue;
+    }
+    if (timed && endPolicy === "must" && segment.startsAt > segment.endsAt) {
+      return { status: "no_plan", segment: segment.index, reason: "late", notes,
+        explanation: `车次 ${clock(timed.arriveAt)} 才到${timed.transfer.to.place.name}，无法在当天 ${clock(segment.endsAt)} 前到达指定终点。` };
+    }
+    if (nextRide && samePlace && segment.startsAt > nextRide.departAt) return {
+      status: "no_plan", segment: segment.index, reason: "late", notes,
+      explanation: `这趟车 ${clock(nextRide.departAt)} 已发车，请调整当天的出发时刻或车次。`,
+    };
+    if (input.explicitStart && toRide && !samePlace && segment.startsAt > segment.endsAt) return {
+      status: "no_plan", segment: segment.index, reason: "late", notes,
+      explanation: `需在 ${clock(segment.endsAt)} 前到${segment.end.place.name}，请提前出门或换车次。`,
+    };
+    if (segment.endsAt < segment.startsAt && !((samePlace || toRide) && nothingToPlace)) {
+      return { status: "no_plan", segment: segment.index, reason: "late", notes, explanation: "赶不上这段交通：出发前的时间不够进站。" };
     }
     let planned = segment.visits.length || segment.interests.length
       ? await planSegment(segment, input, dependencies, options)
@@ -137,11 +172,16 @@ export async function planTransferDay(
     if ("status" in planned && planned.status === "no_plan" && !segment.visits.length &&
       (planned.reason === "constraints_not_met" || planned.reason === "no_suitable_places")) {
       notes.push(`${segment.interests.map((interest) => `“${interest.text}”`).join("、")}这段时间排不开，没有排。`);
-      if (endPolicy === "last") {
+      if (endPolicy === "last" && !hasRoadArrival) {
         if (!parts.length && !input.transfers.length) return { ...planned, notes };
         continue;
       }
       planned = await connect(segment, input, dependencies, options.signal, notes);
+    }
+    if (timed && endPolicy === "prefer" && !segment.visits.length && "status" in planned && planned.status === "no_plan" &&
+        (planned.reason === "late" || planned.reason === "route_unknown")) {
+      notes.push(`${planned.explanation} 在${timed.transfer.to.place.name}结束，之后自行安排。`);
+      continue;
     }
     if ("status" in planned) return planned.status === "failed" ? planned : { ...planned, notes };
     parts.push(planned);
@@ -175,7 +215,7 @@ async function planSegment(
   const parsed = planningRequirementsSchema.safeParse({
     schemaVersion: "planning-requirements.v1",
     cityAdcode: segment.city ?? input.cityAdcode,
-    anyCity: true,
+    ...(options.cityScopedInterests ? {} : { anyCity: true }),
     timeZone: "Asia/Shanghai",
     travelMode: "walking",
     date: input.date,
@@ -235,6 +275,7 @@ async function connect(
   signal: AbortSignal,
   notes: string[],
 ): Promise<SegmentOutcome> {
+  if (signal.aborted) return { status: "failed", segment: segment.index, code: "cancelled" };
   const same = (a: PlanningPlace, b: PlanningPlace) => a.place.ref.externalId === b.place.ref.externalId;
   if (same(segment.start, segment.end)) {
     return { kind: "connect", segment: segment.index, from: segment.start.place.name, to: segment.end.place.name, departsAt: segment.startsAt, arrivesAt: segment.startsAt, mode: "same_place" };
@@ -245,26 +286,35 @@ async function connect(
     travel: input.travel,
     provider: dependencies.provider,
     departureAt: `${input.date}T${clock(segment.startsAt)}:00+08:00`,
+    ...(input.firstDriveCity && input.firstDriveCity === segment.end.place.cityAdcode && segment.end.place.cityAdcode !== segment.start.place.cityAdcode
+      ? { mode: "driving" as const } : {}),
     call: { signal },
   });
+  if (signal.aborted) return { status: "failed", segment: segment.index, code: "cancelled" };
   if (leg.route.status !== "known") {
     return { status: "no_plan", segment: segment.index, reason: "route_unknown", notes: [], explanation: `查不到从${segment.start.place.name}到${segment.end.place.name}的路线。` };
   }
   const minutes = Math.ceil(leg.route.durationSeconds / 60);
   const arrivesAt = segment.startsAt + minutes;
-  // 只是去赶车的一段（中间不排东西）：按每天出门的时间赶不上时，倒推出门时间（不早于 5:30），照实写出来。
-  // 车次是用户定的，出门时间跟着车走（“10 点的高铁”9 点出门来不及时，8:45 出门）。
-  const rideNext = !!input.transfers.find((ride) => same(ride.from, segment.end));
-  if (!input.explicitStart && arrivesAt > segment.endsAt && rideNext && segment.endsAt - minutes >= EARLIEST_LEAVE_MINUTES) {
+  const rideNext = input.transfers[segment.index];
+  if (rideNext && same(rideNext.from, segment.end) && !(segment.index === 0 && input.explicitStart)) {
+    // 已到站或上一段交通的时刻是下限。只有以每日默认时段出发时才可为早班车提前。
+    const earliest = segment.index === 0 && !input.arrival
+      ? Math.min(segment.startsAt, EARLIEST_LEAVE_MINUTES) : segment.startsAt;
     const departsAt = segment.endsAt - minutes;
-    notes.push(`要 ${clock(departsAt)} 从${segment.start.place.name}出发，才赶得上车。`);
-    return {
-      kind: "connect", segment: segment.index, from: segment.start.place.name, to: segment.end.place.name,
-      departsAt, arrivesAt: segment.endsAt, mode: leg.route.mode ?? "walking",
-    };
+    if (departsAt >= earliest) {
+      if (departsAt < segment.startsAt) notes.push(`要 ${clock(departsAt)} 从${segment.start.place.name}出发，才赶得上车。`);
+      return {
+        kind: "connect", segment: segment.index, from: segment.start.place.name, to: segment.end.place.name,
+        departsAt, arrivesAt: segment.endsAt, mode: leg.route.mode ?? "walking",
+      };
+    }
   }
   if (arrivesAt > segment.endsAt) {
-    return { status: "no_plan", segment: segment.index, reason: "late", notes: [], explanation: `从${segment.start.place.name}到${segment.end.place.name}要到 ${clock(arrivesAt)}，赶不上。` };
+    const verb = leg.route.mode === "driving" ? "自驾从" : "从";
+    return { status: "no_plan", segment: segment.index, reason: "late", notes: [],
+      explanation: `${verb}${segment.start.place.name}到${segment.end.place.name}预计 ${arrivalTimeLabel(arrivesAt)} 到达，超过当天 ${clock(segment.endsAt)} 的截止时间。` };
+
   }
   return {
     kind: "connect", segment: segment.index, from: segment.start.place.name, to: segment.end.place.name,

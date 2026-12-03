@@ -134,6 +134,52 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("V3.1 outing endpoints", () => {
     expect(steps.rows[0]!.n).toBeGreaterThan(0);
   });
 
+  it("commits parallel days in order through the real repository with review turned off", async () => {
+    const parallel = process.env.OUTING_PARALLEL;
+    const concurrency = process.env.OUTING_PARALLEL_CONCURRENCY;
+    const review = process.env.OUTING_REVIEW;
+    vi.stubEnv("OUTING_PARALLEL", "dag");
+    vi.stubEnv("OUTING_PARALLEL_CONCURRENCY", "3");
+    vi.stubEnv("OUTING_REVIEW", "off");
+    try {
+      const initial = outingCard();
+      const first = initial.visits[0]!;
+      const card: RequirementsDraft = {
+        ...initial,
+        interests: [],
+        visits: [
+          { ...first, day: 1 },
+          {
+            ...first, key: "v2", day: 2,
+            place: { status: "bound", externalId: "DEMO-MUSEUM-A", name: "演示博物馆", city: "330100" },
+          },
+        ],
+      };
+      const id = await conversation(card);
+      const { chat, plan } = services();
+      const split = await chat.allocate(id, fingerprint(card)) as { card: { fingerprint: string } };
+      const all = await events<Event>((emit, signal) => plan.outing(id, { fingerprint: split.card.fingerprint }, emit as never, signal));
+      expect(all.filter((event) => event.type !== "step")).toEqual([
+        expect.objectContaining({ type: "day", messageCount: 1, message: expect.objectContaining({ day: 1, status: "draft" }) }),
+        expect.objectContaining({ type: "day", messageCount: 2, message: expect.objectContaining({ day: 2, status: "draft" }) }),
+        { type: "outing_done", messageCount: 2 },
+      ]);
+      const stored = (await conversations().findConversation(id))?.messages ?? [];
+      expect(stored.map((message) => [message.kind, (message.body as { day?: number }).day])).toEqual([
+        ["outing_day", 1], ["outing_day", 2],
+      ]);
+      const steps = await getSharedJourneyDatabase().pool.query<{ summary: unknown }>(
+        "SELECT s.summary FROM agent_steps s JOIN agent_runs r ON r.id = s.run_id WHERE r.conversation_id = $1 AND s.name = 'outing:plan_day'",
+        [id],
+      );
+      expect(steps.rows).toEqual([{ summary: expect.objectContaining({ days: [1, 2], parallel: true }) }]);
+    } finally {
+      vi.stubEnv("OUTING_PARALLEL", parallel);
+      vi.stubEnv("OUTING_PARALLEL_CONCURRENCY", concurrency);
+      vi.stubEnv("OUTING_REVIEW", review);
+    }
+  });
+
   it("V4.7: saved preferences reach day planning only with OUTING_REVIEW=agent; the default path plans without them", async () => {
     const { pool } = getSharedJourneyDatabase();
     const preference = randomUUID();

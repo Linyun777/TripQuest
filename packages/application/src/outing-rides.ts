@@ -92,12 +92,82 @@ export function saidMode(texts: readonly string[]): RideMode | null {
   return train === flight ? null : train ? "train" : "flight";
 }
 
+/**
+ * 票面发车时刻和车站不能当作人从家或酒店出门的时刻与起点。
+ * 只核对本轮模型写入的内容，已有手填车次和明确起点继续由卡片控制。
+ */
+export function reconcileBoardingDetails(draft: RequirementsDraft, previous: RequirementsDraft, texts: readonly string[]): RequirementsDraft {
+  const outing = draft.outing;
+  if (!outing) return draft;
+  const said = saidMode(texts);
+  const transports = outing.transports.map((ride) => {
+    if (!isRide(ride) || !said || ride.mode === said || ride.manualTicket ||
+        previous.outing?.transports.some((prior) => prior.id === ride.id && prior.mode === ride.mode)) return ride;
+    const incompatible = (place: DraftPlace | null) => place?.status === "bound" &&
+      (said === "train" ? /机场|航站楼/.test(place.name) : /(?:高铁|火车)站|[东西南北]站$/.test(place.name) && !/机场/.test(place.name));
+    return {
+      ...ride, mode: said,
+      from: incompatible(ride.from) ? null : ride.from,
+      to: incompatible(ride.to) ? null : ride.to,
+      suggested: undefined,
+    };
+  });
+  const first = transports.find((ride) => ride.day === 1 && isRide(ride));
+  const original = outing.transports.find((ride) => ride.id === first?.id);
+  const text = texts.at(-1) ?? "";
+  const boarding = original?.from?.status === "bound" ? original.from : null;
+  const atStation = /已经?在|我在|到站了|以.{0,14}为起点|从.{0,12}站开始/.test(text);
+  const copiedStation = !previous.start && !draft.manualBoundaries?.includes("start") && !atStation &&
+    draft.start?.status === "bound" && draft.start.externalId === boarding?.externalId;
+  const copiedTime = !!first?.departAt && outing.startAt === first.departAt && outing.startAt !== previous.outing?.startAt &&
+    !draft.manualBoundaries?.includes("startAt") && !/出门|离开(?:家|酒店|住处)|从(?:家|酒店|住处).{0,12}出发/.test(text);
+  if (!copiedStation && !copiedTime && transports.every((ride, index) => ride === outing.transports[index])) return draft;
+  return {
+    ...draft,
+    ...(copiedStation ? { start: null } : {}),
+    outing: { ...outing, ...(copiedTime ? { startAt: null } : {}), transports, allocation: undefined },
+  };
+}
+
+/** 核对模型新增的交通。去程到站、整趟终点和返程票是三个独立的选择。 */
+export function reconcileOutboundRide(draft: RequirementsDraft, previous: RequirementsDraft, texts: readonly string[]): RequirementsDraft {
+  const outing = draft.outing;
+  const outbound = /(?:高铁|动车|火车|飞机|航班)(?:去|前往|到)|(?:前往|去|飞往)[^，。！？\n]{1,16}(?:坐高铁|坐动车|坐飞机)/;
+  if (!outing || !draft.endPolicy || !texts.some((text) => outbound.test(text))) return draft;
+  const said = texts.join("，").replace(/(?:不用|不要|不需要|不安排|不考虑|先不管|不)(?:安排|规划|买)?(?:返程|回程|往返|回去|回来)/g, "");
+  const origin = endCity(draft.start) ?? endCity(outing.transports.find((ride) => isRide(ride) && ride.day === 1)?.from);
+  const out = outing.transports.find((ride) => isRide(ride) && ride.day === 1 && endCity(ride.from) === origin &&
+    !!endCity(ride.to) && endCity(ride.to) !== origin);
+  if (!origin || !out) return draft;
+  const roundTrip = /往返|来回|返程|回程|回家|返家|回去|回来|(?:高铁|动车|火车|飞机|航班)(?:回|返)/;
+  if (roundTrip.test(said)) return draft;
+  // “最后坐车去合成东站”也可能明确了回程。只核对地名，不把“回酒店”当作返程票。
+  const home = out.from?.status === "bound" ? out.from.name : "";
+  const homeMention = [...said.matchAll(/(?=(?:回到|返回|回|返|去|到|至|往)([\u4e00-\u9fff]{2}))/g)]
+    .some((match) => home.startsWith(match[1]));
+  if (homeMention) return draft;
+  const existing = new Set(previous.outing?.transports.map((ride) => ride.id));
+  const rides = outing.transports.filter((ride) => existing.has(ride.id) || ride.manualTicket || ride.day <= out.day ||
+    endCity(ride.from) !== endCity(out.to) || endCity(ride.to) !== origin);
+  const stationEnd = draft.end?.status === "bound" && out.to?.status === "bound" && draft.end.externalId === out.to.externalId;
+  const clearEnd = stationEnd && !previous.end && !draft.manualBoundaries?.some((key) => key === "end" || key === "endPolicy") &&
+    !/(终点|结束|收尾|最后一站|最后.{0,8}(?:到|去|在)|赶车)/.test(said);
+  if (!clearEnd && rides.length === outing.transports.length) return draft;
+  return {
+    ...draft,
+    ...(clearEnd ? { end: null, endPolicy: "last" as const } : {}),
+    outing: { ...outing, transports: rides, allocation: undefined },
+  };
+}
+
 /** 行程骨架（§3.1）。只在出游卡片上算；userTexts 是这段对话里用户说过的话。 */
 export function rideSkeleton(draft: RequirementsDraft, userTexts: readonly string[]): RideSkeleton | null {
   const outing = draft.mode === "outing" ? draft.outing : undefined;
   if (!outing) return null;
   const startUnbound = draft.start?.status !== "bound";
-  const origin = cityOf(draft.start) ?? (startUnbound && draft.city?.source === "located" ? draft.city.adcode : null);
+  const firstStation = outing.transports.find((ride) => ride.day === 1 && isRide(ride))?.from;
+  const origin = cityOf(draft.start) ?? endCity(firstStation) ??
+    (startUnbound && draft.city?.source === "located" ? draft.city.adcode : null);
   const openEnd = draft.end === null && draft.endPolicy === "last";
   const back = draft.end === null ? (openEnd ? null : origin)
     : draft.end.status === "bound" ? draft.end.city ?? null

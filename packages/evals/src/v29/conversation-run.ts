@@ -1,3 +1,6 @@
+import { chinaDate } from "@tripquest/application/opening-hours";
+import { resumeStayDates } from "@tripquest/application/said-dates";
+import { conversationCacheTrace, type CacheCall } from "./conversation-cache";
 import { evalChatRouter } from "../v293/chat-router";
 import { emptyDraft, emptyOutingDraft, type RequirementsDraft } from "@tripquest/application/conversation";
 import { createChatRunner, describeDraft, replyHistoryText, type ChatDecisionModel, type ChatTrip, type ChatTurnInput } from "@tripquest/agent/chat";
@@ -26,6 +29,7 @@ export interface ConversationCase {
   readonly turns: readonly string[];
   /** 在已保存行程的对话里（V2.5 的调整上下文）。 */
   readonly trip?: boolean;
+  readonly minutesBetweenTurns?: number;
   /** 已经保存的长期偏好（V2.9 起由产品带进上下文；之前的产品读不到）。 */
   readonly saved?: readonly SavedPreference[];
   /** 固定的更早对话（长对话题），最早的在前。 */
@@ -62,7 +66,8 @@ export interface ConversationOutcome {
   /** 每轮发出的偏好提议（V2.9 的 `proposal`；之前没有）。 */
   readonly proposals: readonly { readonly text: string; readonly category: string }[];
   /** DeepSeek 返回的缓存命中与未命中输入 tokens（累加）。 */
-  readonly cache: { readonly hit: number; readonly miss: number };
+  readonly cache?: { readonly hit: number; readonly miss: number };
+  readonly cacheCalls?: readonly CacheCall[];
   /** 失败轮次的错误码与提示码。 */
   readonly failures: readonly string[];
   /** V2.10：最后一轮引用的来源种类（kb / web）。 */
@@ -73,6 +78,7 @@ export interface ConversationOutcome {
   /** V2.11：日常模式里被引导到出游的地点或城市名（各轮累计；之前没有这个字段）。 */
   readonly outside: readonly string[];
   /** V3.4：每轮的输入 tokens（各次模型请求合计，失败轮为 0）、是否在问用户、跑了哪些专门 Agent（之前的产品没有，空）。 */
+  readonly turnDates?: readonly (string | null)[];
   readonly turnTokens: readonly number[];
   readonly turnAsks: readonly boolean[];
   readonly turnAgents: readonly (readonly string[])[];
@@ -175,8 +181,10 @@ export async function runConversationCase(
   const turnHints: string[][] = [];
   const userTexts: string[] = [];
   let routeTokens = 0;
-  const cache = { hit: 0, miss: 0 };
+  const trace = conversationCacheTrace();
   const failures: string[] = [];
+  let failedTurn: { text: string; date: string } | undefined;
+  const turnDates: (string | null)[] = [];
   for (const text of item.turns) {
     // 偏好随输入带上；V2.9 之前的 runner 不认这个字段，照常忽略。
     const extra = item.saved ? { preferences: item.saved } : {};
@@ -185,17 +193,18 @@ export async function runConversationCase(
       ? await summarize({ previous: null, card: describeDraft(draft), messages: leaving })
       : null;
     if (summary) summaries.push(summary);
+    const nowMs = (trip ? TRIP_NOW : V21_NOW) + turnMs.length * (item.minutesBetweenTurns ?? 0) * 60_000;
     const input: ChatTurnInput = {
-      draft,
+      draft: failedTurn ? resumeStayDates(draft, failedTurn.text, failedTurn.date, text) : draft,
       history,
       userText: text,
-      nowMs: trip ? TRIP_NOW : V21_NOW,
+      nowMs,
       ...(trip ? { trip } : {}),
       ...extra,
       ...(summary ? { summary } : {}),
     };
     const started = performance.now();
-    const result = await createChatRunner({ model: model(), places: world, weather: world, cities: world, web, knowledge, ...evalChatRouter() })
+    const result = await createChatRunner({ model: trace.observe(model(), turnMs.length + 1), places: world, weather: world, cities: world, web, knowledge, ...evalChatRouter() })
       .run(input, { signal: new AbortController().signal });
     turnMs.push(Math.round(performance.now() - started));
     routeTokens += (result as { route?: { inputTokens?: number } }).route?.inputTokens ?? 0;
@@ -207,19 +216,19 @@ export async function runConversationCase(
       .map((agent) => `${agent.id}@${agent.version}${agent.handoffTo ? `→${agent.handoffTo}` : ""}`));
     history.push({ role: "user", text });
     userTexts.push(text);
-    const used = result.usage as { cacheHitTokens?: number | null; cacheMissTokens?: number | null } | null;
-    cache.hit += used?.cacheHitTokens ?? 0;
-    cache.miss += used?.cacheMissTokens ?? 0;
     if (result.status !== "completed") {
       // 失败轮的打回提示在决策记录里（result.hints 常是空的）。
       const hints = result.hints.length ? result.hints : (result as { trace?: { hints?: readonly string[] } }).trace?.hints ?? [];
       failures.push(`${result.code}: ${hints.join(", ")}`);
       failed = true;
+      turnDates.push(cardOf(draft).dates);
+      failedTurn = { text, date: chinaDate(new Date(nowMs).toISOString()) };
       replies.push("");
       turnAsks.push(false);
       turnPlaces.push([]);
       continue;
     }
+    failedTurn = undefined;
     const previous = draft;
     draft = result.draft;
     let reply = result.reply.text;
@@ -239,6 +248,7 @@ export async function runConversationCase(
       }
       else if (filled.note) reply = `${reply}\n\n${filled.note}`;
     }
+    turnDates.push(cardOf(draft).dates);
     cardChanged ||= changed;
     adjusted ||= !!result.adjust;
     failed ||= result.reply.fallback;
@@ -269,13 +279,17 @@ export async function runConversationCase(
     turnPlaces,
     summaries,
     proposals,
-    cache,
+    cacheCalls: trace.calls,
+    ...(trace.calls.length && trace.calls.every((call) => call.hit !== null && call.miss !== null)
+      ? { cache: trace.calls.reduce((sum, call) => ({ hit: sum.hit + call.hit!, miss: sum.miss + call.miss! }), { hit: 0, miss: 0 }) }
+      : {}),
     failures,
     turnMs,
     routeTokens,
     sourceKinds,
     outside,
     turnTokens,
+    turnDates,
     turnAsks,
     turnAgents,
     modelRequests,
@@ -286,14 +300,15 @@ export async function runConversationCase(
 }
 
 export interface ConversationRow {
-  readonly suite: "talk" | "pref" | "long" | "fix" | "e2e" | "city" | "kbcity" | "daily" | "stay" | "outing" | "accept" | "split" | "rides" | "stays" | "dates" | "dates45";
+  readonly suite: "talk" | "pref" | "long" | "fix" | "e2e" | "city" | "kbcity" | "daily" | "stay" | "outing" | "accept" | "split" | "rides" | "stays" | "dates" | "dates45" | "cache";
   readonly caseId: string;
   readonly heldOut: boolean;
   readonly checks: readonly { readonly name: string; readonly passed: boolean }[];
   readonly passed: boolean;
   readonly replies: readonly string[];
   readonly searches: readonly string[];
-  readonly cache: { readonly hit: number; readonly miss: number };
+  readonly cache?: { readonly hit: number; readonly miss: number };
+  readonly cacheCalls?: readonly CacheCall[];
   readonly failures: readonly string[];
   readonly turnMs: readonly number[];
   readonly routeTokens: number;
@@ -333,7 +348,8 @@ export async function runConversationRow(
     passed: checks.every((check) => check.passed),
     replies: outcome.replies,
     searches: outcome.searches,
-    cache: outcome.cache,
+    ...(outcome.cache ? { cache: outcome.cache } : {}),
+    cacheCalls: outcome.cacheCalls,
     failures: outcome.failures,
     turnMs: outcome.turnMs,
     routeTokens: outcome.routeTokens,
@@ -342,7 +358,7 @@ export async function runConversationRow(
     modelRequests: outcome.modelRequests,
     ...(afterTurn && outcome.fillSearches ? { fillSearches: outcome.fillSearches } : {}),
     ...(suite === "rides" ? { rides: ridesOf(outcome.draft), ...(outcome.modelRides ? { modelRides: outcome.modelRides } : {}) } : {}),
-    ...(suite === "dates" || suite === "dates45" ? { card: cardOf(outcome.draft) } : {}),
+    ...(suite === "dates" || suite === "dates45" || suite === "cache" ? { card: cardOf(outcome.draft) } : {}),
     ...(suite === "dates" || suite === "dates45" || suite === "stays" ? { turnHints: outcome.turnHints ?? [] } : {}),
   };
 }

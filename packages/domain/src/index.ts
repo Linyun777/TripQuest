@@ -49,7 +49,7 @@ export type {
   BaselineStrategy,
 } from "./baseline-planning-types";
 
-export { dayMinutes, dayTime, inspectDayOrder, sameDayPlace, scheduleDay } from "./day-planning";
+export { arrivalTimeLabel, dayMinutes, dayTime, inspectDayOrder, sameDayPlace, scheduleDay } from "./day-planning";
 export { validateDayDraft } from "./day-validation";
 export {
   futureDayInput,

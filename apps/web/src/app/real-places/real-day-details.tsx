@@ -1,6 +1,7 @@
 import "server-only";
 import { traced } from "../runs/runs";
 import Link from "next/link";
+import { Suspense } from "react";
 import type { JourneyDetails } from "@tripquest/application";
 import {
   hydrateRealDay,
@@ -18,6 +19,7 @@ import { BrandMark } from "../_ui/brand";
 import { Button } from "../_ui/button";
 import { Card } from "../_ui/card";
 import { FeedbackTrigger } from "../_ui/feedback-sheet";
+import { SkyPageShell } from "../_ui/sky-backdrop";
 import { PlanTimeline } from "../plan/plan-card";
 import { PlanMap } from "../plan/plan-map";
 import { freeTime, type LegView, type MapStop, type PlanCardView } from "../plan/view-models";
@@ -65,7 +67,7 @@ function checkLive(details: StoredRealDay, key: string, userId: string): Promise
  * and walking legs are re-queried for this render only. Any failure leaves it read-only.
  */
 /** `conversationId`: the conversation this day was planned in, when there is one (V2.2). */
-export async function RealDayDetails({
+export function RealDayDetails({
   journey,
   userId,
   conversationId,
@@ -81,29 +83,8 @@ export async function RealDayDetails({
   const details = storedRealDaySchema.parse(journey.realDay);
   const mode = readRealPlaceMode();
   const old = journey.version !== currentVersion;
-  const check = mode.enabled && !old ? await checkLive(details, mode.key, userId) : null;
-  const progress = old ? null : await createTripProgressService({ userId }).load(journey.journeyId, conversationId ?? null).catch(() => null);
-  const placeName = (placeId: string) =>
-    details.places.find((item) => item.placeId === placeId)?.name ?? "地点";
-  const activityName = (activityId?: string) => {
-    const found = details.activities.find((item) => item.record.activity.activityId === activityId);
-    return found ? placeName(found.record.activity.placeId) : "某项安排";
-  };
-  const checked = check?.status === "checked" ? check : null;
-  // Walk the saved order: each stop's leg is the one from the previous stop's place.
-  const path = [
-    details.context.startPlaceId,
-    ...details.activities.map((item) => item.record.activity.placeId),
-    details.context.endPlaceId,
-  ];
-  const legInto = (step: number) => checked?.legs.find((leg) =>
-    leg.fromPlaceId === path[step - 1] && leg.toPlaceId === path[step]);
-  const mapConfig = readPlanningMapConfig();
-  const plan = toPlanView(journey.title, details, checked, placeName, legInto);
-  const mapStops = checked ? toMapStops(details, checked, placeName) : [];
-
   return (
-    <div className="min-h-dvh bg-paper">
+    <SkyPageShell>
       <header className="glass-bar sticky top-0 z-20 flex h-14 items-center gap-2 px-3 sm:px-5">
         <Link
           href="/"
@@ -168,59 +149,121 @@ export async function RealDayDetails({
           </nav>
         )}
 
-        {progress && (
-          <Card className="mt-6 p-5 sm:p-6">
-            <h2 className="mb-4 font-semibold">行程进度</h2>
-            <JourneyProgressPanel initial={progress} mapConfig={readPlanningMapConfig()} />
-          </Card>
+        {mode.enabled && !old ? (
+          <Suspense
+            key={journey.journeyId + ":" + journey.version}
+            fallback={<DayTimeline journey={journey} details={details} check="pending" />}
+          >
+            <CheckedTimeline journey={journey} details={details} apiKey={mode.key} userId={userId} />
+          </Suspense>
+        ) : <DayTimeline journey={journey} details={details} check={old ? "historical" : null} />}
+
+        {!old && (
+          <Suspense fallback={null}>
+            <ProgressSection journeyId={journey.journeyId} userId={userId} conversationId={conversationId} />
+          </Suspense>
         )}
 
-        <div className="mt-6">
-          {old ? (
-            <p role="status" className="mb-4 rounded-(--radius-field) bg-sunken px-4 py-3 text-sm text-ink-soft">
-              这是第 {journey.version} 版保存时的安排，只显示名称和时间，不再向高德核对。
-            </p>
-          ) : <CheckBanner check={check} enabled={mode.enabled} issueText={(issue) => issueText(issue, activityName)} />}
-          {checked && checked.renamed.length > 0 && (
-            <p className="mb-4 rounded-(--radius-field) bg-sunken px-4 py-3 text-sm text-ink-soft">
-              高德上的名称已变化：
-              {checked.renamed.map((item) => `${placeName(item.placeId)} → ${item.current}`).join("；")}
-              。这里仍显示保存时的名称。
-            </p>
-          )}
-        </div>
-
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-          <Card className="p-5 sm:p-6">
-            <h2 className="font-semibold">当天时间线</h2>
-            {plan.totals && (
-              <p className="tabular mt-1 text-sm text-ink-soft">
-                交通共 {plan.totals.travelMinutes} 分钟
-                {plan.totals.fareYuan > 0 && ` · 约 ${plan.totals.fareYuan} 元`}
-                {plan.totals.fareUnknown && "（部分费用未知）"}
-              </p>
-            )}
-            <div className="mt-4">
-              <PlanTimeline plan={plan} />
-            </div>
-          </Card>
-          {checked && (
-            <section aria-label="地图" className="space-y-3">
-              <PlanMap
-                stops={mapStops}
-                paths={checked.legs.flatMap((leg) => (leg.path?.length ? [{ mode: leg.mode, points: leg.path }] : []))}
-                config={mapConfig}
-              />
-            </section>
-          )}
-        </div>
-
         <p className="mt-6 text-sm leading-6 text-ink-faint">
-          每次打开都会向高德重新查询地点和每段路线（按保存时的出行方式），核对这份安排还剩下的部分是否走得通。
           行程有变化时，回到对话里直接说，确认后会保存为新的版本。
         </p>
       </main>
-    </div>
+    </SkyPageShell>
+  );
+}
+
+async function ProgressSection({ journeyId, userId, conversationId }: {
+  journeyId: string;
+  userId: string;
+  conversationId?: string | null;
+}) {
+  const progress = await createTripProgressService({ userId }).load(journeyId, conversationId ?? null).catch(() => null);
+  if (!progress) return null;
+  return (
+    <Card className="mt-6 p-5 sm:p-6">
+      <h2 className="mb-4 font-semibold">行程进度</h2>
+      <JourneyProgressPanel initial={progress} mapConfig={readPlanningMapConfig()} />
+    </Card>
+  );
+}
+
+type SavedDayProps = { journey: JourneyDetails; details: StoredRealDay };
+
+async function CheckedTimeline({ journey, details, apiKey, userId }: SavedDayProps & {
+  apiKey: string;
+  userId: string;
+}) {
+  const check = await checkLive(details, apiKey, userId).catch((): RealDayCheck => ({
+    status: "unavailable", reason: "upstream_unavailable", missing: [],
+  }));
+  return <DayTimeline journey={journey} details={details} check={check} />;
+}
+
+function DayTimeline({ journey, details, check }: SavedDayProps & {
+  check: RealDayCheck | "pending" | "historical" | null;
+}) {
+  const placeName = (placeId: string) =>
+    details.places.find((item) => item.placeId === placeId)?.name ?? "地点";
+  const activityName = (activityId?: string) => {
+    const found = details.activities.find((item) => item.record.activity.activityId === activityId);
+    return found ? placeName(found.record.activity.placeId) : "某项安排";
+  };
+  const checked = typeof check === "object" && check?.status === "checked" ? check : null;
+  // Walk the saved order: each stop's leg is the one from the previous stop's place.
+  const path = [
+    details.context.startPlaceId,
+    ...details.activities.map((item) => item.record.activity.placeId),
+    details.context.endPlaceId,
+  ];
+  const legInto = (step: number) => checked?.legs.find((leg) =>
+    leg.fromPlaceId === path[step - 1] && leg.toPlaceId === path[step]);
+  const plan = toPlanView(journey.title, details, checked, placeName, legInto);
+  const mapStops = checked ? toMapStops(details, checked, placeName) : [];
+
+  return (
+    <>
+      <div className="mt-6">
+        {check === "pending" ? (
+          <p role="status" className="mb-4 text-sm text-ink-soft">正在核对实时路线，以下为已保存的安排。</p>
+        ) : check === "historical" ? (
+          <p role="status" className="mb-4 rounded-(--radius-field) bg-sunken px-4 py-3 text-sm text-ink-soft">
+            这是第 {journey.version} 版保存时的安排，只显示名称和时间，不再向高德核对。
+          </p>
+        ) : <CheckBanner check={check} issueText={(issue) => issueText(issue, activityName)} />}
+        {checked && checked.renamed.length > 0 && (
+          <p className="mb-4 rounded-(--radius-field) bg-sunken px-4 py-3 text-sm text-ink-soft">
+            高德上的名称已变化：
+            {checked.renamed.map((item) => `${placeName(item.placeId)} → ${item.current}`).join("；")}
+            。这里仍显示保存时的名称。
+          </p>
+        )}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+        <Card className="p-5 sm:p-6">
+          <h2 className="font-semibold">当天时间线</h2>
+          {plan.totals && (
+            <p className="tabular mt-1 text-sm text-ink-soft">
+              交通共 {plan.totals.travelMinutes} 分钟
+              {plan.totals.fareYuan > 0 && ` · 约 ${plan.totals.fareYuan} 元`}
+              {plan.totals.fareUnknown && "（部分费用未知）"}
+            </p>
+          )}
+          <div className="mt-4">
+            <PlanTimeline plan={plan} />
+          </div>
+        </Card>
+        {checked && (
+          <section aria-label="地图" className="space-y-3">
+            <PlanMap
+              stops={mapStops}
+              paths={checked.legs.flatMap((leg) => (leg.path?.length ? [{ mode: leg.mode, points: leg.path }] : []))}
+              config={readPlanningMapConfig()}
+            />
+          </section>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -312,15 +355,13 @@ function toMapStops(
 
 function CheckBanner({
   check,
-  enabled,
   issueText,
 }: {
   check: RealDayCheck | null;
-  enabled: boolean;
   issueText: (issue: DayIssue) => string;
 }) {
   const box = "mb-4 rounded-(--radius-field) px-4 py-3 text-sm leading-6";
-  if (!enabled || !check) {
+  if (!check) {
     return (
       <p role="status" className={`${box} bg-sun-50 text-sun-700`}>
         这是本机真实地点行程。当前环境未开启真实地点模式，只显示保存时的名称和时间，未向高德发送任何请求。

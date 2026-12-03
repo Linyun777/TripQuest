@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { PlanModeProvider } from "./_ui/mode";
 import { MotionProvider } from "./_ui/motion";
 import "./globals.css";
 
@@ -17,7 +18,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
-  themeColor: "#eeece8",
+  themeColor: "#FEE2CE",
 };
 
 export default function RootLayout({
@@ -26,7 +27,9 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <body>
-        <MotionProvider>{children}</MotionProvider>
+        <MotionProvider>
+          <PlanModeProvider>{children}</PlanModeProvider>
+        </MotionProvider>
       </body>
     </html>
   );

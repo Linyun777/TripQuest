@@ -23,7 +23,7 @@ export default async function PreferencesPage() {
   const user = await pageUser("/preferences");
   const preferences = await readPreferences(user.id);
   return (
-    <div className="min-h-dvh bg-paper">
+    <div className="min-h-dvh">
       <AppShell active="preferences" user={user} maxWidth="max-w-3xl">
         <main className="mx-auto max-w-3xl px-4 pt-6 sm:px-8 md:pt-8">
           <h1 className="text-2xl font-semibold text-ink sm:text-3xl">我的偏好</h1>

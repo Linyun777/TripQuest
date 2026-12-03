@@ -1,4 +1,5 @@
 import { DayRunError, type DayDecisionContext } from "./day-contracts";
+import { contextCacheLayout, dayPrefixContext, type ContextCacheLayout } from "./context-layout";
 
 export const DAY_SYSTEM_PROMPT = `You are TripQuest's bounded single-day planning decision maker.
 Return exactly one JSON object, no prose, markdown, explanation, extra keys, or chain of thought.
@@ -47,8 +48,12 @@ Only finish a successful server attemptId. On finish, give each discovered stop 
 Stop reasons require actual search/attempt observations.
 Do not claim optimality, bookings, or global infeasibility. All request limits are enforced by the server.`;
 
-export function serializeDayContext(context: DayDecisionContext, maximumBytes: number): string {
-  const serialized = JSON.stringify(context);
+export function serializeDayContext(
+  context: DayDecisionContext,
+  maximumBytes: number,
+  layout: ContextCacheLayout = contextCacheLayout(),
+): string {
+  const serialized = JSON.stringify(layout === "prefix" ? dayPrefixContext(context) : context);
   if (new TextEncoder().encode(serialized).byteLength > maximumBytes) throw new DayRunError("context_limit");
   return serialized;
 }

@@ -56,11 +56,12 @@ export function useTripProgress(journeyId: string | null, initial: TripProgressV
   }, [journeyId]);
 
   // V2.11：出游里切换到别的天（另一个一日行程）时重新读取；首屏已带着同一个行程时不重复读。
-  const first = useRef(true);
+  const initialSnapshot = useRef(initial);
   useEffect(() => {
-    const skip = first.current && !!initial && initial.journeyId === journeyId;
-    first.current = false;
-    if (skip || !journeyId) return;
+    // Strict Mode 会重放挂载 effect；同一份服务端快照仍然有效。
+    if (initial && initial === initialSnapshot.current && initial.journeyId === journeyId) return;
+    initialSnapshot.current = null;
+    if (!journeyId) return;
     let live = true;
     void fetchProgress(journeyId).then((next) => {
       if (live && next) setView(next);

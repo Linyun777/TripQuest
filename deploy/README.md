@@ -8,13 +8,15 @@ Only Caddy publishes ports 80/443. PostgreSQL and Web are on the Compose network
 
 ## Build on your development computer
 
+Run the build from a reviewed source snapshot. Start with the selected commit or working tree and include the intended engineering files and configuration templates. Leave out credentials, private documents, evaluation data, AOCI files and nested worktrees.
+
 ```sh
 node scripts/deploy.mjs build --tag tripquest:<commit> --platform linux/amd64
 ```
 
 The multi-stage Dockerfile installs the exact lockfile and builds Web, Worker, account CLI, RAG CLI and deployment CLI without a database or real environment/profile. It retains the workspace and dependencies so runtime source resolution, migrations and CLI paths remain consistent. This favors a working first deployment over a minimal image.
 
-`.dockerignore` excludes local secrets, model profiles, private documents, Git history, evaluation output, caches and database backups. Do not put extra private files in the source tree. Base image versions and digests are fixed in `Dockerfile` and `compose.yaml`; update them deliberately. Use a commit tag or image digest for releases, and transfer/load that exact built image to the server.
+The build script passes its repository root to Docker as the context. The Dockerfile copies the context into the build stage and keeps the workspace in the runtime image. The `.dockerignore` filters local environment and model files, private documents, nested worktrees and AOCI assets. The reviewed snapshot defines which engineering changes go into the release. Base images are pinned by digest in `Dockerfile` and `compose.yaml`. Use a specific image tag or digest for each release and transfer that exact image to the server.
 
 For a slow registry, a single build can override the download source without changing the lockfile:
 
@@ -33,7 +35,7 @@ Fill these groups:
 - Image, absolute model profile/state/backup paths, public hostname and HTTPS origin. `SITE_HOST` has no scheme or path; `BETTER_AUTH_URL` is `https://` plus that hostname. Point the DNS A record to the server and permit inbound 80/443. Limit SSH access to the deployer.
 - Independent random database password and signing secrets. Each signing secret needs at least 32 bytes. The database hostname inside Compose is `postgres`; encode special characters in the URL password. The actual values stay outside Git.
 - Real provider keys, profile selection and explicit `TRIPQUEST_DEPLOYMENT_MODE=invited`. This enables the existing guarded capability for a restricted deployment, not public registration or a grant of provider permission. Only place IDs/names and self-authored plans/conversation persist; other third-party details are fetched at display time.
-- Per-user and site daily request limits. Production requires finite `MODEL_DAILY_LIMIT`; `0` pauses new model requests. Counts include failed provider requests and are not a monetary limit. Other existing provider limits remain in force.
+- Per-user and site daily request limits. Production requires a finite `MODEL_DAILY_LIMIT` as the default site model limit. The owner can override site or account limits in `/ops`. An effective limit of `0` blocks new reservations in the corresponding scope. Limits count requests, including provider failures.
 
 The profile file is mounted read-only at `/app/agent-models.local.json`. Make it readable by the application's UID 1000, while restricting other users. Its existing format is:
 

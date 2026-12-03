@@ -35,6 +35,23 @@ const base = (extra: Partial<OutingPlanInput> = {}): OutingPlanInput => ({
 });
 
 describe("V2.11 splitting an outing into days", () => {
+  it("uses the driving destination for the first day's activities and lodging without replacing the actual origin", () => {
+    const input = base({
+      start: { place: square, at: "08:00" },
+      endPolicy: "last",
+      destinationCity: YL,
+      travel: { allowed: ["driving", "walking"], prefer: "balanced" },
+      lodging: [null, null],
+      visits: [],
+    });
+    const frames = outingFrames(input);
+    expect(frames[0]).toMatchObject({ start: square, firstDriveCity: YL, parts: [{ city: YL }] });
+    expect(lodgingSegments(input)).toMatchObject([{ city: YL, nights: [1, 2] }]);
+    const withHotel = outingFrames({ ...input, lodging: [hotel, hotel] });
+    expect(withHotel[0].end).toEqual(hotel);
+    expect(withHotel[1].start).toEqual(hotel);
+  });
+
   it("frames each day from last night's lodging to tonight's, and a ride day only counts its city's part for a place there", () => {
     const frames = outingFrames(base({
       start: { place: square, at: "09:00" },

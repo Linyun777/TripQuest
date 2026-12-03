@@ -288,7 +288,14 @@ export type OutingDayPartView =
       readonly estimated: boolean;
       readonly estimateSide?: "arrival" | "departure";
     }
-  | { readonly kind: "connect"; readonly from: string; readonly to: string; readonly departAt: string; readonly arriveAt: string };
+  | {
+      readonly kind: "connect";
+      readonly from: string;
+      readonly to: string;
+      readonly departAt: string;
+      readonly arriveAt: string;
+      readonly mode?: TravelModeView;
+    };
 export type OutingDayView = {
   readonly id: string;
   readonly role: "assistant";

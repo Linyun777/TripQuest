@@ -2,16 +2,19 @@
 
 import { Luggage, Sun } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { cn } from "./cn";
 import { EASE_OUT, SPRING_BOUNCY } from "./motion";
+import { SkyBackdrop } from "./sky-backdrop";
 
 /** V2.11：日常（所在城市的一天）或出游（1–7 天、可以跨城市）。由用户在页面上选。 */
 export type PlanMode = "daily" | "outing";
 
+const MODE_STORAGE_KEY = "tripquest:plan-mode";
+
 const MODE_THEME_COLOR: Record<PlanMode, string> = {
-  daily: "#eeece8",
-  outing: "#efeae6",
+  daily: "#FEE2CE",
+  outing: "#B7E3FB",
 };
 
 /**
@@ -105,57 +108,57 @@ const ModeContext = createContext<{ mode: PlanMode; setMode: (mode: PlanMode) =>
 });
 
 /**
- * 莫兰迪水彩柔雾画布容器：
- * 日常（雾蓝青 + 晨雾杏 + 淡鼠尾草）与出游（烟熏蔷薇粉 + 柔麦金 + 雾藕灰）两层柔和色团
- * 在切换时错位漂移交叉溶解，透过上层毛玻璃卡片呈现出温润通透的季节光影流动。
+ * 挂在 RootLayout 的全局模式提供者：
+ * - 跨路由切换（规划 / 行程 / 偏好 / 我的）时常驻不卸载，保证主题颜色与天空背景零跳变。
+ * - 同步写入 sessionStorage，刷新当前标签页仍记住日常 / 出游选择。
  */
-export function ModeScope({ children, className }: { children: ReactNode; className?: string }) {
-  const [mode, setMode] = useState<PlanMode>("daily");
+export function PlanModeProvider({ children }: { children: ReactNode }) {
+  const [mode, setModeState] = useState<PlanMode>("daily");
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(MODE_STORAGE_KEY);
+      if (saved === "daily" || saved === "outing") {
+        setModeState(saved);
+      }
+    } catch {
+      // 隐私模式或禁用存储时静默退回内存态
+    }
+  }, []);
+
+  const setMode = useCallback((next: PlanMode) => {
+    setModeState(next);
+    try {
+      window.sessionStorage.setItem(MODE_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = MODE_THEME_COLOR[mode];
-    return () => {
-      if (meta) meta.content = MODE_THEME_COLOR.daily;
-    };
   }, [mode]);
 
   return (
     <ModeContext.Provider value={{ mode, setMode }}>
-      <div data-mode={mode} className={cn("relative min-h-dvh overflow-x-clip bg-paper", className)}>
-        {/* 日常模式：莫兰迪雾霾蓝灰 × 淡鼠尾草 × 暖杏漫反射 */}
-        <div
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none fixed inset-0 overflow-hidden transition-[opacity,transform] duration-700 ease-(--ease-out)",
-            mode === "daily"
-              ? "opacity-100 translate-y-0 scale-100"
-              : "opacity-0 -translate-y-4 scale-[1.03]",
-          )}
-        >
-          <div className="morandi-drift absolute -left-24 -top-28 h-[460px] w-[540px] rounded-full bg-[#b9ced1]/55 blur-[95px]" />
-          <div className="morandi-drift-alt absolute -right-20 top-6 h-[420px] w-[460px] rounded-full bg-[#e3d3c6]/58 blur-[100px]" />
-          <div className="morandi-drift absolute bottom-8 left-1/3 h-[340px] w-[440px] rounded-full bg-[#c8d5ce]/42 blur-[110px]" />
-        </div>
-
-        {/* 出游模式：莫兰迪烟熏蔷薇粉 × 浅麦金 × 雾藕灰漫反射 */}
-        <div
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none fixed inset-0 overflow-hidden transition-[opacity,transform] duration-700 ease-(--ease-out)",
-            mode === "outing"
-              ? "opacity-100 translate-y-0 scale-100"
-              : "opacity-0 translate-y-4 scale-[1.03]",
-          )}
-        >
-          <div className="morandi-drift-alt absolute -right-24 -top-24 h-[480px] w-[560px] rounded-full bg-[#ddb9ae]/56 blur-[95px]" />
-          <div className="morandi-drift absolute -left-20 top-10 h-[420px] w-[480px] rounded-full bg-[#e6d6bc]/60 blur-[100px]" />
-          <div className="morandi-drift-alt absolute bottom-8 right-1/4 h-[340px] w-[440px] rounded-full bg-[#d6c6cb]/46 blur-[110px]" />
-        </div>
-
-        <div className="relative">{children}</div>
-      </div>
+      {children}
     </ModeContext.Provider>
+  );
+}
+
+/**
+ * 首页天空渐变画布容器：直接消费全局 PlanModeProvider 的当前模式，
+ * 与行程、偏好、我的页面共享同一套日常 / 出游主题，切回首页保持原选择。
+ */
+export function ModeScope({ children, className }: { children: ReactNode; className?: string }) {
+  const { mode } = usePlanMode();
+
+  return (
+    <div data-mode={mode} className={cn("relative min-h-dvh overflow-x-clip", className)}>
+      <SkyBackdrop mode={mode} />
+      <div className="relative z-10">{children}</div>
+    </div>
   );
 }
 

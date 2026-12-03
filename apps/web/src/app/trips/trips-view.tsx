@@ -1,13 +1,13 @@
 "use client";
 
 import { CalendarDays, CalendarRange, ChevronRight, Compass, MapPinned } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
 import type { JourneySummary } from "@tripquest/application";
 import { Badge } from "../_ui/badge";
 import { cn } from "../_ui/cn";
-import { SPRING_BOUNCY } from "../_ui/motion";
+import { EASE_OUT, SPRING_BOUNCY, SPRING_SNAPPY } from "../_ui/motion";
 import { DeleteTrip } from "../trip-delete";
 
 type FilterKind = "all" | "outing" | "day";
@@ -42,7 +42,7 @@ export function TripsView({ trips }: { trips: readonly JourneySummary[] | null }
 
   if (trips === null) {
     return (
-      <p className="rounded-2xl border border-line bg-surface px-5 py-6 text-sm text-ink-soft">
+      <p className="glass-card rounded-[22px] px-5 py-6 text-sm text-ink-soft">
         暂时读不到已保存的行程，请稍后刷新。
       </p>
     );
@@ -55,7 +55,7 @@ export function TripsView({ trips }: { trips: readonly JourneySummary[] | null }
   if (all.length === 0) {
     return (
       <div className="glass-card rounded-[26px] px-6 py-12 text-center">
-        <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-lake-50 text-lake-600">
+        <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-lake-50 text-lake-600 ring-1 ring-lake-200/70">
           <MapPinned className="size-5" />
         </span>
         <p className="mt-4 text-base font-medium text-ink">还没有保存的行程</p>
@@ -116,42 +116,74 @@ export function TripsView({ trips }: { trips: readonly JourneySummary[] | null }
         })}
       </div>
 
-      {shown.length === 0 ? (
-        <p className="glass-card rounded-[22px] px-5 py-8 text-center text-sm text-ink-faint">
-          这个分类下还没有行程。
-        </p>
-      ) : (
-        <div className="glass-card divide-y divide-ink/[0.06] overflow-hidden rounded-[22px]">
-          {shown.map((item) => {
-            if (item.kind === "outing") {
-              return <OutingRow key={item.id} id={item.id} title={item.title} days={item.days} />;
-            }
-            const { trip } = item;
-            const kind = KIND[trip.creationKind];
-            return (
-              <Link
-                key={trip.id}
-                href={`/journeys/${trip.id}`}
-                className="group flex items-center gap-3.5 px-4 py-4 transition-colors hover:bg-paper/60 active:bg-sunken/70 sm:px-5"
-              >
-                <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-lake-50 text-lake-600">
-                  <CalendarDays className="size-4.5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-medium text-ink">
-                    {trip.title}
-                  </span>
-                  <span className="mt-1 flex items-center gap-2 text-xs text-ink-soft">
-                    <span className="tabular">{trip.date}</span>
-                    <Badge tone={kind.tone}>{kind.label}</Badge>
-                  </span>
-                </span>
-                <ChevronRight className="size-4 shrink-0 text-ink-faint transition-transform duration-150 group-hover:translate-x-0.5" />
-              </Link>
-            );
-          })}
-        </div>
-      )}
+      <AnimatePresence mode="wait" initial={false}>
+        {shown.length === 0 ? (
+          <motion.p
+            key={`empty-${filter}`}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
+            className="glass-card rounded-[22px] px-5 py-10 text-center text-sm text-ink-faint"
+          >
+            这个分类下还没有行程。
+          </motion.p>
+        ) : (
+          <motion.div
+            key={`list-${filter}`}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.22, ease: EASE_OUT }}
+            className="space-y-3"
+          >
+            {shown.map((item, index) => {
+              const cardDelay = reduced ? 0 : Math.min(index * 0.035, 0.18);
+              if (item.kind === "outing") {
+                return (
+                  <motion.div
+                    key={item.id}
+                    initial={reduced ? false : { opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ ...SPRING_SNAPPY, delay: cardDelay }}
+                  >
+                    <OutingRow id={item.id} title={item.title} days={item.days} />
+                  </motion.div>
+                );
+              }
+              const { trip } = item;
+              const kind = KIND[trip.creationKind];
+              return (
+                <motion.div
+                  key={trip.id}
+                  initial={reduced ? false : { opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ ...SPRING_SNAPPY, delay: cardDelay }}
+                >
+                  <Link
+                    href={`/journeys/${trip.id}`}
+                    className="glass-card group flex items-center gap-3.5 rounded-[22px] px-4 py-4 transition-[background-color,transform,box-shadow] duration-200 ease-(--ease-out) hover:-translate-y-0.5 hover:bg-white/84 active:scale-[0.99] sm:px-5"
+                  >
+                    <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-lake-50/90 text-lake-600 ring-1 ring-lake-200/60">
+                      <CalendarDays className="size-4.5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-semibold text-ink">
+                        {trip.title}
+                      </span>
+                      <span className="mt-1 flex items-center gap-2 text-xs text-ink-soft">
+                        <span className="tabular">{trip.date}</span>
+                        <Badge tone={kind.tone}>{kind.label}</Badge>
+                      </span>
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-ink-faint transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-lake-600" />
+                  </Link>
+                </motion.div>
+              );
+            })}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -169,28 +201,32 @@ function OutingRow({ id, title, days }: { id: string; title: string; days: Journ
   }));
 
   return (
-    <details className="group">
-      <summary className="flex cursor-pointer list-none items-center gap-3.5 px-4 py-4 transition-colors hover:bg-paper/60 sm:px-5">
-        <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-sun-50 text-sun-700">
+    <details className="glass-card group overflow-hidden rounded-[22px] transition-[background-color,box-shadow] duration-200 hover:bg-white/80">
+      <summary className="flex cursor-pointer list-none items-center gap-3.5 px-4 py-4 transition-colors sm:px-5">
+        <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-sun-50/90 text-sun-700 ring-1 ring-sun-100">
           <CalendarRange className="size-4.5" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-medium text-ink">{title}</span>
+          <span className="block truncate text-[15px] font-semibold text-ink">{title}</span>
           <span className="tabular mt-1 block text-xs text-ink-soft">
             {firstDate} 起 · {count} 天出游
           </span>
         </span>
-        <ChevronRight className="size-4 shrink-0 text-ink-faint transition-transform duration-200 ease-(--ease-out) group-open:rotate-90" />
+        <ChevronRight className="size-4 shrink-0 text-ink-faint transition-transform duration-200 ease-(--ease-out) group-open:rotate-90 group-hover:text-lake-600" />
       </summary>
-      <div className="border-t border-line/70 bg-paper/45 px-3 py-2 sm:px-4">
-        <ul className="space-y-1">
+      <div className="border-t border-ink/[0.06] bg-white/45 px-4 py-3 sm:px-5">
+        <ul className="relative space-y-1 pl-4 before:absolute before:bottom-3 before:left-1.5 before:top-3 before:w-px before:bg-lake-200/80">
           {rows.map((row) =>
             row.parts.length ? (
               row.parts.map((part, index) => (
-                <li key={part.id}>
+                <li key={part.id} className="relative">
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[13px] top-1/2 size-2 -translate-y-1/2 rounded-full bg-lake-500 ring-2 ring-white/90"
+                  />
                   <Link
                     href={`/journeys/${part.id}`}
-                    className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-sm transition-colors hover:bg-surface active:bg-sunken"
+                    className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-sm transition-colors hover:bg-white/75 active:bg-white/90"
                   >
                     <span className="w-14 shrink-0 font-medium text-ink">
                       {index === 0 ? `第 ${row.day} 天` : ""}
@@ -202,7 +238,11 @@ function OutingRow({ id, title, days }: { id: string; title: string; days: Journ
                 </li>
               ))
             ) : (
-              <li key={`day-${row.day}`} className="flex items-center gap-3 px-2.5 py-2.5 text-sm">
+              <li key={`day-${row.day}`} className="relative flex items-center gap-3 px-2.5 py-2.5 text-sm">
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-[13px] top-1/2 size-2 -translate-y-1/2 rounded-full border border-lake-200 bg-white"
+                />
                 <span className="w-14 shrink-0 font-medium text-ink">第 {row.day} 天</span>
                 <span className="tabular text-ink-soft">{row.date}</span>
                 <span className="text-ink-faint">只有交通，没有安排地点</span>
@@ -210,7 +250,7 @@ function OutingRow({ id, title, days }: { id: string; title: string; days: Journ
             ),
           )}
         </ul>
-        <div className="mt-1 flex justify-end border-t border-line/60 px-2 pt-2">
+        <div className="mt-2 flex justify-end border-t border-ink/[0.06] px-1 pt-2">
           <DeleteTrip tripId={id} />
         </div>
       </div>

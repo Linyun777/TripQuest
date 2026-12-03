@@ -131,7 +131,7 @@ function DemoChat({ onReset }: { onReset: () => void }) {
   );
 
   return (
-    <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 border-line lg:border-x">
+    <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1">
       <section aria-label="对话" className="flex min-w-0 flex-1 flex-col">
         <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto w-full max-w-2xl px-4 py-5 sm:px-7 sm:py-8">
@@ -155,8 +155,8 @@ function DemoChat({ onReset }: { onReset: () => void }) {
               {messages.map(({ role, text }, index) => (
                 <div key={index} className={role === "user" ? "flex justify-end" : "flex"}>
                   <p className={role === "user"
-                    ? "max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-lake-600 px-4 py-2.5 text-sm leading-6 text-white"
-                    : "max-w-[93%] whitespace-pre-wrap break-words rounded-2xl rounded-bl-md bg-surface px-4 py-2.5 text-sm leading-6 text-ink"
+                    ? "morandi-cta max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-6 text-white ring-1 ring-white/25"
+                    : "max-w-[93%] whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-white/80 bg-white/74 px-4 py-2.5 text-sm leading-6 text-ink shadow-[0_2px_14px_-6px_rgb(22_30_49/0.12)] backdrop-blur-md"
                   }>
                     {text}
                   </p>
@@ -179,7 +179,7 @@ function DemoChat({ onReset }: { onReset: () => void }) {
             {run && (
               <div className="mt-3">
                 {run.kind === "reply" ? (
-                  <p role="status" className="w-fit rounded-2xl rounded-bl-md bg-surface px-4 py-2.5 text-sm text-ink-soft">
+                  <p role="status" className="w-fit rounded-2xl rounded-bl-md border border-white/80 bg-white/74 px-4 py-2.5 text-sm text-ink-soft backdrop-blur-md">
                     {DEMO_PACING.reply[0].text}
                   </p>
                 ) : (
@@ -197,7 +197,7 @@ function DemoChat({ onReset }: { onReset: () => void }) {
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-line bg-paper px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 sm:px-7">
+        <div className="shrink-0 bg-gradient-to-t from-white/40 via-white/18 to-transparent px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 sm:px-7">
           <div className="mx-auto max-w-xl space-y-2">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {hints.map((hint) => (
@@ -245,7 +245,7 @@ function DemoChat({ onReset }: { onReset: () => void }) {
       </section>
 
       {plan && (
-        <aside aria-label="行程和地图" className="hidden w-[400px] shrink-0 overflow-y-auto border-l border-line bg-surface px-5 py-6 lg:block">
+        <aside aria-label="行程和地图" className="hidden w-[400px] shrink-0 overflow-y-auto border-l border-white/60 bg-white/45 px-5 py-6 backdrop-blur-md lg:block">
           {plan}
         </aside>
       )}

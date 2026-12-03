@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyDraftPatch, draftMissing, emptyOutingDraft, type DraftPlace, type OutingTransport, type RequirementsDraft } from "../conversation";
-import { applyRides, pickPendingChoices, planRides, rideHints, type RideStation } from "../outing-rides";
+import { reconcileBoardingDetails, reconcileOutboundRide, applyRides, pickPendingChoices, planRides, rideHints, type RideStation } from "../outing-rides";
 
 // Invented cities, IDs and names; no provider data.
 const HOME = "990001";
@@ -29,6 +29,63 @@ const fill = (draft: RequirementsDraft, texts: readonly string[], stations = [se
   const plan = planRides(draft, texts);
   return plan ? applyRides(draft, plan, found(stations)) : null;
 };
+
+describe("separating a ticket from the traveller's start", () => {
+  const station = at(seaStation.externalId, seaStation.name, SEA);
+  const mistaken = ride("t1", 1, homeStation, station, { mode: "flight", departAt: "09:00", arriveAt: "11:00" });
+  const original = emptyOutingDraft();
+  const candidate = trip({ end: null }, [mistaken]);
+  candidate.outing!.startAt = "09:00";
+
+  it("keeps the user's train times without assigning a station or ticket time as the user's start", () => {
+    const fixed = reconcileBoardingDetails(candidate, original, ["早上9点从合成东站坐高铁去海合"]);
+    expect(fixed.start).toBeNull();
+    expect(fixed.outing?.startAt).toBeNull();
+    expect(fixed.outing?.transports).toMatchObject([{ mode: "train", from: homeStation, to: station, departAt: "09:00", arriveAt: "11:00" }]);
+  });
+
+  it("leaves manual choices and genuine station starts alone", () => {
+    const manual = { ...candidate, manualBoundaries: ["start", "startAt"] as const };
+    const owned = { ...manual, manualBoundaries: [...manual.manualBoundaries], outing: {
+      ...manual.outing!, transports: [{ ...mistaken, manualTicket: true as const }],
+    } };
+    expect(reconcileBoardingDetails(owned, original, ["坐高铁"])).toBe(owned);
+    const atStation = reconcileBoardingDetails(candidate, original, ["我已经在合成东站，坐高铁去海合"]);
+    expect(atStation.start).toEqual(homeStation);
+  });
+});
+
+describe("one-way outing intake", () => {
+  const station = at(seaStation.externalId, seaStation.name, SEA);
+  const out = ride("t1", 1, homeStation, station);
+  const back = ride("t2", 3, station, homeStation);
+  const original = emptyOutingDraft();
+  const candidate = trip({ end: station, endPolicy: "prefer" }, [out, back]);
+  const texts = ["下周五到周日去海合玩三天，坐高铁去"];
+  it("keeps the requested outbound train without inventing a ticket home or an outing endpoint", () => {
+    const result = reconcileOutboundRide(candidate, original, texts);
+    expect(result.outing?.transports).toEqual([out]);
+    expect(result.end).toBeNull();
+    expect(result.endPolicy).toBe("last");
+  });
+  it("can remove just the return on an existing card and replan the open itinerary without restoring it", () => {
+    const removed = applyDraftPatch(candidate, { removeTransports: ["t2"] }, new Map(), { manualCard: true });
+    if (removed.status !== "ok") throw Error(removed.code);
+    expect(removed.draft.end).toEqual(station);
+    const open = applyDraftPatch(removed.draft, { endPolicy: "last" }, new Map(), { manualCard: true });
+    if (open.status !== "ok") throw Error(open.code);
+    expect(open.draft.outing?.transports.map((item) => item.id)).toEqual(["t1"]);
+    expect(planRides(open.draft, texts, { stationsOnly: true })?.adds ?? []).toEqual([]);
+    expect(open.draft.end).toBeNull();
+  });
+  it("keeps an explicit return, an existing ticket and a manually selected endpoint", () => {
+    expect(reconcileOutboundRide(candidate, original, [...texts, "最后回合成"]).outing?.transports).toEqual([out, back]);
+    expect(reconcileOutboundRide(candidate, original, [...texts, "最后一天坐车到合成东站"]).outing?.transports).toEqual([out, back]);
+    expect(reconcileOutboundRide(candidate, candidate, texts)).toBe(candidate);
+    const manual = { ...candidate, manualBoundaries: ["end" as const] };
+    expect(reconcileOutboundRide(manual, original, texts).end).toEqual(station);
+  });
+});
 
 describe("V3.6 rides filled by code", () => {
   it("fills the empty arrival station of a round trip with the first station found, keeps the others to swap, and adds the return", () => {

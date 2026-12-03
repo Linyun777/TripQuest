@@ -175,6 +175,7 @@ export async function outingInput(
     status: "ok",
     input: {
       dates: outing.dates!,
+      ...(draft.city && draft.city.source !== "located" ? { destinationCity: draft.city.adcode } : {}),
       dailyWindow: outing.dailyWindow,
       endPolicy: draft.endPolicy,
       boundaries: Object.fromEntries(Object.entries(outing.dayBoundaries ?? {}).map(([date, {start, end, ...times}]) => [date, {
@@ -678,8 +679,9 @@ async function outingDayMessage(
   if (result.status !== "draft") {
     const explanation = result.status === "no_plan" ? result.explanation
       : result.status === "needs_confirmation" ? "有过夜交通还没确认。"
-        // V3.1：共用预算用完后没排的天（总控图停下来了），和服务出错分开说。
-        : result.code === "budget_exhausted" ? "这次请求太复杂，没能做完，可以重排这一天。" : "规划服务暂时出错，可以重排这一天。";
+        : result.code === "live_budget" ? "今天的规划或地点查询次数已用完，明天再来吧。"
+          // V3.1：共用预算用完后没排的天（总控图停下来了），和服务出错分开说。
+          : result.code === "budget_exhausted" ? "这次请求太复杂，没能做完，可以重排这一天。" : "规划服务暂时出错，可以重排这一天。";
     const notes = result.status === "no_plan" ? result.notes.slice(0, 8).map((note) => note.slice(0, 120)) : [];
     const body: OutingDayBody = { ...base, status: result.status === "no_plan" ? "no_plan" : "failed", parts: [], notes, explanation: explanation.slice(0, 300) };
     return { body, view: { role: "assistant", kind: "outing_day", ...body, parts: [] }, receipts: [] };
@@ -706,7 +708,10 @@ async function outingDayMessage(
     }
     if (part.kind === "connect") {
       if (part.mode === "same_place") continue;
-      const item = { kind: "connect" as const, from: part.from.slice(0, 80), to: part.to.slice(0, 80), departAt: clock(part.departsAt), arriveAt: clock(part.arrivesAt) };
+      const item = {
+        kind: "connect" as const, from: part.from.slice(0, 80), to: part.to.slice(0, 80),
+        departAt: clock(part.departsAt), arriveAt: clock(part.arrivesAt), mode: part.mode,
+      };
       parts.push(item);
       views.push(item);
       continue;
@@ -1093,8 +1098,12 @@ export function createOutingChangeService(dependencies: Parameters<typeof create
     if (result.status === "refused") {
       messages.push({ role: "assistant", kind: "notice", body: { text: result.detail.slice(0, 300), tone: "warning" } });
     } else if (failedDay) {
-      const why = failedDay.result.status === "no_plan" ? failedDay.result.explanation : "规划服务暂时出错。";
-      messages.push({ role: "assistant", kind: "notice", body: { text: `${result.note}后，第 ${failedDay.day} 天排不开：${why}`.slice(0, 300), tone: "warning" } });
+      const text = failedDay.result.status === "failed" && failedDay.result.code === "live_budget"
+        ? "今天的规划或地点查询次数已用完，明天再来吧。"
+        : failedDay.result.status === "failed" && failedDay.result.code === "budget_exhausted"
+          ? "这次请求太复杂，没能做完，请稍后再试。"
+          : `${result.note}后，第 ${failedDay.day} 天排不开：${failedDay.result.status === "no_plan" ? failedDay.result.explanation : "规划服务暂时出错。"}`;
+      messages.push({ role: "assistant", kind: "notice", body: { text: text.slice(0, 300), tone: "warning" } });
     } else {
       const days: OutingDayBody[] = [];
       for (const generated of result.generated) {

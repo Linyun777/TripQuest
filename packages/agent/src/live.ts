@@ -100,8 +100,14 @@ export function createJsonDecisionTransport(options: LiveModelOptions) {
         run.step("model_call", name, {
           ...(repairs.length ? { repairs } : {}),
           code,
+          sent,
           ...(reservation ? { eventId: reservation.id } : {}),
-          ...(usage ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cacheHitTokens: usage.cacheHitTokens } : {}),
+          ...(usage ? {
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            cacheHitTokens: usage.cacheHitTokens,
+            cacheMissTokens: usage.cacheMissTokens,
+          } : {}),
         }, Date.now() - started);
       };
       // 同一次业务决策只允许一次底层 HTTP 请求，额外计数闸门防止 SDK 包装层暗中重发。
@@ -161,13 +167,13 @@ export function createJsonDecisionTransport(options: LiveModelOptions) {
                 hit: count(hit) ? hit : null, miss: count(miss) ? miss : null,
               };
             }
-            if (raw && count(raw.prompt_tokens) && count(raw.completion_tokens) && count(raw.total_tokens)) {
+            if (billedUsage && count(raw.total_tokens)) {
               usage = {
-                inputTokens: raw.prompt_tokens,
-                outputTokens: raw.completion_tokens,
+                inputTokens: billedUsage.input,
+                outputTokens: billedUsage.output,
                 totalTokens: raw.total_tokens,
-                cacheHitTokens: count(raw.prompt_cache_hit_tokens) ? raw.prompt_cache_hit_tokens : null,
-                cacheMissTokens: count(raw.prompt_cache_miss_tokens) ? raw.prompt_cache_miss_tokens : null,
+                cacheHitTokens: billedUsage.hit,
+                cacheMissTokens: billedUsage.miss,
               };
             }
             returnedModel = safeIdentifier(body.model);

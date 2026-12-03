@@ -56,7 +56,7 @@ export function stopsOf(input: OutingInput, day: GeneratedDay): Stop[] {
         ref: visit?.key ?? activity.interest ?? null,
         name,
         startsAt: activity.startsAt,
-        endsAt: activity.endsAt,
+        endsAt: activity.openArrival ? Math.min(24 * 60, activity.startsAt + activity.stayMinutes) : activity.endsAt,
         role: activity.role,
         outdoor: isOutdoorPlace(record?.kind ?? visit?.kind, selection?.categoryCode),
         ...(selection?.categoryCode ? { categoryCode: selection.categoryCode } : {}),
@@ -128,10 +128,22 @@ export function reviewFindings(
         const leg = draft.legs[index + 1]!;
         idle(draft.activities[index]!.endsAt, activity.startsAt - leg.travelMinutes - leg.bufferMinutes);
       });
-      idle(draft.endArrival, segment.endsAt);
-      late = Math.max(late, draft.endArrival - (segment.endsAt - LATE_MARGIN_MINUTES));
-      const used = draft.activities.reduce((total, activity) => total + activity.endsAt - activity.startsAt, 0) +
-        draft.legs.reduce((total, leg) => total + leg.travelMinutes, 0);
+      const lastActivity = draft.activities.at(-1);
+      // 开放末站（endPolicy="last"）记录的是到达时刻（endsAt === startsAt），审查空闲和占用时长按其估计停留推算，
+      // 避免把“最后自由活动”反复误判成空着数小时。
+      const tailEnd = lastActivity?.openArrival
+        ? Math.min(segment.endsAt, lastActivity.startsAt + lastActivity.stayMinutes)
+        : draft.endArrival;
+      idle(tailEnd, segment.endsAt);
+      if (!lastActivity?.openArrival) {
+        late = Math.max(late, draft.endArrival - (segment.endsAt - LATE_MARGIN_MINUTES));
+      }
+      const used = draft.activities.reduce(
+        (total, activity) => total + (activity.openArrival
+          ? Math.max(0, Math.min(segment.endsAt, activity.startsAt + activity.stayMinutes) - activity.startsAt)
+          : activity.endsAt - activity.startsAt),
+        0,
+      ) + draft.legs.reduce((total, leg) => total + leg.travelMinutes, 0);
       busy = Math.max(busy, used / Math.max(1, segment.endsAt - segment.startsAt));
     }
     if (late > 0 || busy > BUSY_RATIO) {
@@ -363,6 +375,59 @@ export interface CheckedFixes {
 
 /** 像店名的兴趣：审查 Agent 不能指定具体的地方。 */
 const PLACE_LIKE = /(店|酒店|饭店|餐厅|分店|旗舰|门店)$|\d/;
+const INTEREST_FILLERS = /去|来|到|在|吃|品尝|尝尝|尝|喝杯|喝|逛逛|逛|游览|游玩|参观|打卡|体验|看看|看|感受|漫步|散步|休息|一下|一顿|一杯|地道|特色|当地|本地|传统|经典|市区|市中心|附近|一带|的|[\s，,。、·]/g;
+
+/** 从交通车站/起终点名称提取可能被插进兴趣里的城市简称（如“成都东站”→“成都”）。 */
+function cityPrefixesOf(input: OutingInput): string[] {
+  const prefixes = new Set<string>();
+  const extract = (name: string) => {
+    const match = name.match(/^([\u4e00-\u9fff]{2,4}?)(?:高铁|火车|动车|城际)?(?:东|西|南|北|新)?(?:站|国际机场|机场)/);
+    if (match?.[1] && match[1].length >= 2) prefixes.add(match[1]);
+  };
+  for (const ride of input.transports) {
+    extract(ride.from.place.name);
+    extract(ride.to.place.name);
+  }
+  extract(input.start.place.place.name);
+  extract(input.end.place.place.name);
+  return [...prefixes];
+}
+
+function interestCore(text: string, cities: readonly string[]): string {
+  let core = text;
+  for (const city of cities) core = core.replaceAll(city, "");
+  return core.replace(INTEREST_FILLERS, "");
+}
+
+/** 两条兴趣是否实质重复（如“吃火锅”与“品尝成都火锅”、“看熊猫”与“去成都看大熊猫”）。 */
+export function sameInterest(existing: string, proposed: string, cities: readonly string[] = []): boolean {
+  if (existing.includes(proposed) || proposed.includes(existing)) return true;
+  const a = interestCore(existing, cities);
+  const b = interestCore(proposed, cities);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a));
+}
+
+/** 规整审查模型常见的无害格式抖动（actions 别名、when:null、数字字符串、超长理由），不放宽业务约束。 */
+function normalizeReviewDecision(decision: unknown): unknown {
+  if (!decision || typeof decision !== "object" || Array.isArray(decision)) return decision;
+  const raw = decision as Record<string, unknown>;
+  const list = Array.isArray(raw.fixes) ? raw.fixes : Array.isArray(raw.actions) ? raw.actions : null;
+  if (!list) return decision;
+  const asInt = (value: unknown) => (typeof value === "string" && /^[1-7]$/.test(value.trim()) ? Number(value.trim()) : value);
+  const fixes = list.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    const entry: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+    if ("day" in entry) entry.day = asInt(entry.day);
+    if ("toDay" in entry) entry.toDay = asInt(entry.toDay);
+    if (Array.isArray(entry.days)) entry.days = entry.days.map(asInt);
+    if (entry.when === null || entry.when === "" || entry.when === "any") delete entry.when;
+    if (typeof entry.reason === "string" && entry.reason.trim().length > 80) entry.reason = entry.reason.trim().slice(0, 80);
+    return entry;
+  });
+  return { fixes };
+}
 
 /**
  * 代码检查每条修改（§3.4）并分类：编号要是这趟里的、动作和对象要对得上（固定事项不能挪、不能去掉必去）、挪过去的天
@@ -486,8 +551,9 @@ export function checkFixes(
           reject(fix, "place_name", "name an activity, not a shop or place");
           break;
         }
-        // 卡片上已经有的兴趣（例如刚采纳、但这天排不上）不再建议一遍。
-        const same = input.interests.find((item) => item.text.includes(fix.text) || fix.text.includes(item.text));
+        // 卡片上已经有的兴趣（含加城市名或换动词的同义说法，如“吃火锅”与“品尝成都火锅”）不再建议一遍。
+        const cityPrefixes = cityPrefixesOf(input);
+        const same = input.interests.find((item) => sameInterest(item.text, fix.text, cityPrefixes));
         if (same) {
           reject(
             fix,
@@ -604,7 +670,7 @@ export async function proposeFixes(
     } catch {
       return { checked: last, requests, repairs: attempt };
     }
-    const parsed = reviewOutputSchema.safeParse(reply.decision);
+    const parsed = reviewOutputSchema.safeParse(normalizeReviewDecision(reply.decision));
     if (!parsed.success) {
       feedback = ["output: return {\"fixes\":[...]} with the actions and fields described"];
       continue;

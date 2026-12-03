@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyDraft, emptyOutingDraft, type DraftPlace, type RequirementsDraft } from "../conversation";
 import { stayPhrases, tripNights, tripWords } from "../outing-stays";
-import { dateWords, datesByNights, nightOutsideHint, nightsQuestion, nightsToFix, settleDates, withoutNightsOutside } from "../said-dates";
+import { dateWords, datesByNights, resumeStayDates, nightOutsideHint, nightsQuestion, nightsToFix, settleDates, withoutNightsOutside } from "../said-dates";
 
 // 评测世界的“今天”：2026-10-15，周四。
 const TODAY = "2026-10-15";
@@ -65,6 +65,20 @@ describe("V4.5 weekends and holidays", () => {
 });
 
 describe("V4.4 the model may not quietly change the user's dates", () => {
+  it("recovers the explicit trip range on a lodging follow-up after a failed first turn", () => {
+    const before = outing(null);
+    const request = "10月24日到25日去松州玩两天，坐高铁，杭州东站出发回杭州东站";
+    const followUp = "第一晚住松州，然后想再去海澄住一晚";
+    const input = resumeStayDates(before, request, TODAY, followUp);
+    const proposed = outing({ from: "2026-10-24", to: "2026-10-26" });
+    const settled = settleDates(input, proposed, dateWords(followUp, TODAY));
+    expect(settled.draft.outing?.dates).toEqual({ from: "2026-10-24", to: "2026-10-25" });
+    expect(nightsQuestion(settled.draft, stayPhrases(followUp)!)).toContain("还是少住");
+    expect(before.saidDates).toBeUndefined();
+    expect(resumeStayDates(before, request, TODAY, "再多玩一天吧")).toBe(before);
+    expect(resumeStayDates(before, "10月24日到25日去松州会下雨吗？", TODAY, followUp)).toBe(before);
+  });
+
   it("puts the user's 20–22 back after the model made it 20–24, pulling the ride home onto the last day and dropping the extra nights", () => {
     const before = outing(null);
     const after = outing({ from: "2026-10-20", to: "2026-10-24" }, {});

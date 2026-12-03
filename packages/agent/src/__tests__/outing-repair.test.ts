@@ -311,4 +311,28 @@ describe("V4.1 single-review suggestions are tried first", () => {
     expect(result.kept.length).toBe(1 + result.landed);
     for (const item of result.kept.slice(1)) expect(item.tried).toMatch(/^已试排：第 \d 天加“/);
   });
+
+  it("formats openArrival stops as arrival time rather than zero-minute HH:MM–HH:MM ranges", async () => {
+    const openEndInput: OutingInput = {
+      ...input,
+      endPolicy: "last",
+      visits: [
+        { key: "v1", place: at("DEMO-MUSEUM-A"), role: "optional", stayMinutes: 60 },
+        { key: "v2", place: at("DEMO-PARK"), role: "optional", stayMinutes: 120 },
+      ],
+      interests: [],
+    };
+    const openSplit: Allocation = { days: [{ day: 1, visits: ["v1"], interests: [] }, { day: 2, visits: ["v2"], interests: [] }] };
+    const days = await generateOuting(openEndInput, openSplit, deps, { signal: new AbortController().signal });
+    const result = await trySuggestions(
+      { input: openEndInput, allocation: openSplit, days },
+      [fix({ action: "add_interest", day: 1, text: "演示餐饮小馆" })],
+      deps,
+      new AbortController().signal,
+    );
+    expect(result.landed).toBe(1);
+    const triedText = result.kept[0]!.tried!;
+    expect(triedText).toMatch(/\d\d:\d\d 到达.+（自由活动）/);
+    expect(triedText).not.toMatch(/(\d\d:\d\d)–\1/);
+  });
 });

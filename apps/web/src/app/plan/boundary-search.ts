@@ -54,3 +54,27 @@ export async function pickBoundaryAtPoint(longitude: number, latitude: number, c
   if (result.data.city.adcode !== city) return { error: "这个地点在其他城市，请核对搜索城市。" } as const;
   return { items: [service.choice(result.data.place, result.evidence)] } as const;
 }
+
+/** 设备提供的是 GPS 坐标，由已有供应商转换并识别附近地点。 */
+export async function locateBoundaryPlace(longitude: number, latitude: number, restrictCity?: string) {
+  const service = await lookup();
+  if (!service) return { error: "地点查询暂不可用。" } as const;
+  if ((restrictCity !== undefined && !/^\d{6}$/.test(restrictCity)) ||
+      !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+      !Number.isFinite(latitude) || Math.abs(latitude) > 90) {
+    return { error: "没有拿到可用的位置，请重新定位。" } as const;
+  }
+  const result = await service.provider.nearestPlace({ longitude, latitude });
+  if (result.status !== "ok") return { error: result.failure.safeMessage } as const;
+  if (restrictCity && result.data.city.adcode !== restrictCity) {
+    return { error: "当前位置在其他城市，请从本次行程的城市选点。" } as const;
+  }
+  const { place, city } = result.data;
+  return {
+    items: [service.choice(place, result.evidence)],
+    area: {
+      city: { ...city, center: place.location },
+      config: readPlanningMapConfig(),
+    },
+  } as const;
+}

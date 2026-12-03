@@ -18,6 +18,13 @@ export function dayTime(minutes: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
+/** A projected arrival can be later than the itinerary date. Keep the day offset in user-facing explanations. */
+export function arrivalTimeLabel(minutes: number): string {
+  const days = Math.floor(minutes / 1440);
+  const prefix = days === 0 ? "" : days === 1 ? "次日 " : `${days} 天后 `;
+  return prefix + dayTime(minutes % 1440);
+}
+
 /** 同地假设必须同时满足来源、外部身份与快照一致；同名地点或坐标改变都不能直接归零路程。 */
 export function sameDayPlace(a: DayPlace, b: DayPlace): boolean {
   return a.provider === b.provider && a.externalId === b.externalId && a.snapshot === b.snapshot;

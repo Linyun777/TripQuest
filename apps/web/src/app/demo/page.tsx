@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BrandMark } from "../_ui/brand";
+import { SkyBackdrop } from "../_ui/sky-backdrop";
 import { DemoJourney } from "./demo-journey";
 
 export const metadata: Metadata = {
@@ -10,8 +11,9 @@ export const metadata: Metadata = {
 
 export default function DemoPage() {
   return (
-    <div className="flex h-dvh flex-col bg-paper">
-      <header className="shrink-0 border-b border-line bg-surface">
+    <div className="relative flex h-dvh flex-col">
+      <SkyBackdrop mode="daily" subtle />
+      <header className="glass-bar relative z-10 shrink-0">
         <div className="mx-auto flex min-h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-7">
           <Link href="/demo" className="flex min-h-11 items-center gap-2.5 rounded-md focus-visible:outline-2 focus-visible:outline-lake-600">
             <BrandMark size="sm" />
@@ -23,7 +25,7 @@ export default function DemoPage() {
           </Link>
         </div>
       </header>
-      <aside aria-label="正式使用说明" className="shrink-0 border-b border-line bg-lake-50">
+      <aside aria-label="正式使用说明" className="relative z-10 shrink-0 border-b border-white/60 bg-white/55 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-5 px-4 py-2 sm:px-7">
           <p className="max-w-4xl text-xs leading-5 text-ink-soft sm:text-sm">
             TripQuest 正在上线测试。为控制模型和地图费用、保障安全，正式使用需凭邀请码注册登录。可联系开发者获取。
@@ -37,7 +39,9 @@ export default function DemoPage() {
           </Link>
         </div>
       </aside>
-      <DemoJourney />
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+        <DemoJourney />
+      </div>
     </div>
   );
 }

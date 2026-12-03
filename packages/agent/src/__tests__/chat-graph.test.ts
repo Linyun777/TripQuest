@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { emptyDraft as blankDraft, emptyOutingDraft, type RequirementsDraft } from "@tripquest/application/conversation";
 import type { PlaceSummary, ProviderEvidence, WeatherProvider, WebSearchProvider } from "@tripquest/providers";
 import { CHAT_SYSTEM_PROMPT, chatSystemPrompt, createChatRunner, replyHistoryText } from "../chat-index";
-import { inTextOrder, unknownPlaceNames } from "../chat-graph";
+import { inTextOrder, mayBeCityName, unknownPlaceNames } from "../chat-graph";
 import type { ChatDecisionContext, ChatDecisionModel, ChatKnowledgeBase, ChatPlaceSearch } from "../chat-contracts";
 import { regexRouter, type IntentRouter } from "../intent";
 
@@ -1044,6 +1044,110 @@ describe("V2.10 cities", () => {
     const daily = scripted([{ action: "reply", text: "好。" }]);
     await run(daily.model, "明天逛逛");
     expect(chatSystemPrompt(daily.seen[0])).not.toContain("Outing (V2.11)");
+  });
+
+  it("skips resolveCity for obvious POIs in outing mode, keeps real cities intact, and caches city lookups per turn", async () => {
+    for (const poi of ["杭州东站", "南京南站", "夫子庙", "灵隐寺", "平江路", "苏州 景点", "南京博物院", "大熊猫繁育研究基地", "桔子水晶酒店"]) {
+      expect(mayBeCityName(poi)).toBe(false);
+    }
+    for (const city of ["成都", "成都市", "青岛", "黄山", "丽江", "芜湖", "上海", "北海", "酒泉", "廊坊", "赤峰", "厦门", "三门峡", "景德镇", "连云港", "西双版纳傣族自治州"]) {
+      expect(mayBeCityName(city)).toBe(true);
+    }
+    const cityLookups: string[] = [];
+    const countingCities = {
+      async resolveCity(name: string) {
+        cityLookups.push(name);
+        return cities.resolveCity(name);
+      },
+    };
+    const { model, seen } = scripted([
+      { actions: [
+        { action: "search_place", mention: "杭州东站", purpose: "start" },
+        { action: "search_place", mention: "夫子庙", purpose: "visit" },
+        { action: "search_place", mention: "苏州 景点", purpose: "visit" },
+        { action: "search_place", mention: "成都", purpose: "visit" },
+        { action: "search_place", mention: "合成锦里", purpose: "visit", city: "成都" },
+      ] },
+      { actions: [
+        { action: "update_requirements", patch: {
+          addInterests: [{ text: "吃火锅", cityName: "成都" }, { text: "逛茶馆", cityName: "成都市" }],
+        } },
+        { action: "reply", text: "好的。" },
+      ] },
+    ]);
+    const result = await createChatRunner({ model, places: scoped, weather, cities: countingCities }).run(
+      { draft: emptyOutingDraft({ adcode: "330100", name: "杭州市", source: "located" }), history: [], userText: "去成都玩", nowMs: NOW },
+      { signal: new AbortController().signal },
+    );
+    expect(result.status).toBe("completed");
+    // 杭州东站、夫子庙、苏州 景点都不查行政区；“成都”被 search_place(mention)、search_place(city) 和两条兴趣复用，只查一次。
+    expect(cityLookups).toEqual(["成都", "合成锦里"]);
+    expect(seen[1].observations.find((item) => item.tool === "search_place" && item.mention === "成都")).toMatchObject({
+      failure: expect.stringMatching(/^is_a_city: 成都市/),
+    });
+  });
+
+  it("blocks stations in addVisits, protects current-location start, and auto-syncs outing draft.city to destination", async () => {
+    const stationPlaces: ChatPlaceSearch = {
+      async searchPlaces(request) {
+        const all: PlaceSummary[] = [
+          { ...at("HZ-EAST", "杭州东站", "330100"), categoryCode: "150200" },
+          { ...at("CD-EAST", "成都东站", "510100"), categoryCode: "150200" },
+          { ...at("CD-SOUTH", "成都南站", "510100"), categoryCode: "150200" },
+        ];
+        const items = all.filter((item) => item.name.includes(request.query) ||
+          (request.query === "高铁站" && (request.scope.kind !== "city" || item.cityAdcode === request.scope.cityAdcode)));
+        return { status: "ok", data: { items, truncated: false }, evidence };
+      },
+    };
+    const { model, seen } = scripted([
+      { actions: [
+        { action: "search_place", mention: "杭州东站", purpose: "start" },
+        { action: "search_place", mention: "高铁站", purpose: "visit", city: "成都" },
+      ] },
+      // 错误 1：把“从当前位置出发”覆写成杭州东站；接着错误 2：把成都东站写进 addVisits。
+      { actions: [
+        { action: "update_requirements", patch: {
+          dates: { from: "2026-10-17", to: "2026-10-19" },
+          start: { candidate: "c1" },
+          addTransports: [{ day: 1, mode: "train", from: { candidate: "c1" }, to: { candidate: "c2" } }],
+        } },
+        { action: "reply", text: "好的。" },
+      ] },
+      { actions: [
+        { action: "update_requirements", patch: {
+          dates: { from: "2026-10-17", to: "2026-10-19" },
+          start: { current: true },
+          addVisits: [{ place: { candidate: "c2" }, role: "optional" }],
+          addTransports: [{ day: 1, mode: "train", from: { candidate: "c1" }, to: { candidate: "c2" } }],
+        } },
+        { action: "reply", text: "好的。" },
+      ] },
+      { actions: [
+        { action: "update_requirements", patch: {
+          dates: { from: "2026-10-17", to: "2026-10-19" },
+          start: { current: true },
+          addTransports: [{ day: 1, mode: "train", from: { candidate: "c1" }, to: { candidate: "c2" } }],
+        } },
+        { action: "reply", text: "好的，从当前位置出发，去杭州东站坐高铁到成都东站。" },
+      ] },
+    ]);
+    const result = await createChatRunner({ model, places: stationPlaces, weather, cities }).run(
+      {
+        draft: emptyOutingDraft({ adcode: "330100", name: "杭州市", source: "located" }),
+        history: [],
+        userText: "我从当前位置出发，17号到19号先去杭州东站坐高铁去成都玩三天",
+        nowMs: NOW,
+      },
+      { signal: new AbortController().signal },
+    );
+    expect(seen[2].feedback?.code).toMatch(/^start_is_current:/);
+    expect(seen[3].feedback?.code).toMatch(/^station_not_a_visit:/);
+    if (result.status !== "completed") throw new Error("expected completed");
+    expect(result.draft.start).toEqual({ status: "current" });
+    expect(result.draft.visits).toEqual([]);
+    // 没调 set_city 时，出游卡片城市自动同步到目的地成都市，不再停在定位地杭州市。
+    expect(result.draft.city).toEqual({ adcode: "510100", name: "成都市", source: "places" });
   });
 
   it("asks the knowledge base for the card's city only", async () => {

@@ -1,6 +1,7 @@
 import type { JudgeRequest, StopTyper } from "./outing-judge";
 import type { DayDraftConfirmationSnapshot } from "@tripquest/application/day-confirmation";
 import type { DayPlanningRunner, DayProgress, DayWeather } from "@tripquest/application/day-planning";
+import { straightMeters } from "@tripquest/application/leg-choice";
 import type { Allocation, DayFrame, OutingPlanInput } from "@tripquest/application/outing-allocation";
 import { clock, splitDay, type DayInterest, type DayVisit } from "@tripquest/application/transfer-day";
 import type { MobilityProvider, WeatherProvider } from "@tripquest/providers";
@@ -12,7 +13,7 @@ import { planTransferDay, type TransferDayResult } from "./transfer-day";
 
 /**
  * V2.11 出游逐天生成（stages/V2.11.md §3.7）：按确认的分配，一天一天用一日规划器排（有固定交通的天按第 5 步
- * 切段）。前几天按兴趣新找到的地点作为排除列表交给后面的天（跨天不重复），所以按顺序生成，不并行。
+ * 切段）。前几天按兴趣新找到的地点作为排除列表交给有依赖的天，避免推荐重复地点。
  * 某一天排不开不影响其他天，那天标出原因。
  */
 export interface GeneratedDay {
@@ -112,7 +113,7 @@ function dayInput(input: OutingInput, allocation: Allocation, frame: DayFrame, e
   return {
     date: frame.date,
     window: { startsAt: clock(frame.startsAt), endsAt: clock(Math.max(frame.startsAt, frame.endsAt)) },
-    endPolicy: frame.endPolicy, playFrom: frame.playFrom, postRideStart: frame.postRideStart,
+    endPolicy: frame.endPolicy, firstDriveCity: frame.firstDriveCity, playFrom: frame.playFrom, postRideStart: frame.postRideStart,
     explicitStart: frame.explicitStart, arrival: frame.arrival,
     start: frame.start,
     end: frame.end,
@@ -158,14 +159,45 @@ export async function planOutingDay(
   frame: DayFrame,
   exclude: readonly string[],
   dependencies: OutingDependencies,
-  options: Pick<OutingGenerateOptions, "signal" | "onProgress"> & { readonly retryWithoutPreferences?: boolean },
+  options: Pick<OutingGenerateOptions, "signal" | "onProgress"> & {
+    readonly retryWithoutPreferences?: boolean;
+    readonly cityScopedInterests?: boolean;
+    readonly stopOnBudget?: boolean;
+  },
 ): Promise<GeneratedDay> {
   if (frame.missingStart || frame.conflictingEnd) return {
     day: frame.day, date: frame.date, frame, snapshots: new Map(), discovered: [],
     result: { status: "no_plan", segment: 0, reason: "requirements", notes: [], explanation: frame.conflictingEnd ? "当天必须到达的终点与提前进站的车站冲突，请调整结束地点或车次。" : "前一晚住处未定，请在卡片上选择这一天的出发地点。" },
   };
+  // 出发地点与当天首趟车次出发站明显跨城冲突（例如把到达站填成了出发地，或相距百公里以上），直接提示而非跨省查路线超时。
+  const firstRide = frame.transfers[0]?.transfer;
+  if (firstRide) {
+    const startPlace = frame.start.place;
+    const fromPlace = firstRide.from.place;
+    const toPlace = firstRide.to.place;
+    const startsAtArrival = startPlace.ref.externalId === toPlace.ref.externalId && startPlace.ref.externalId !== fromPlace.ref.externalId;
+    const crossCity = !!startPlace.cityAdcode && !!fromPlace.cityAdcode && startPlace.cityAdcode !== fromPlace.cityAdcode;
+    const farApart = straightMeters(startPlace.location, fromPlace.location) > (input.travel.allowed.includes("driving") ? 300_000 : 150_000);
+    if (startsAtArrival || (crossCity && farApart)) {
+      return {
+        day: frame.day,
+        date: frame.date,
+        frame,
+        snapshots: new Map(),
+        discovered: [],
+        result: {
+          status: "no_plan",
+          segment: 0,
+          reason: "requirements",
+          notes: [],
+          explanation: `当天出发地点（${startPlace.name}）与车次出发站（${fromPlace.name}）不在同一城市，请检查出发地点或车次。`,
+        },
+      };
+    }
+  }
   const weatherByCity: Record<string, DayWeather> = {};
   for (const city of frame.cities) {
+    if (options.signal.aborted) break;
     const day = await dependencies.weather?.(frame.date, city).catch(() => undefined);
     if (day) weatherByCity[city] = day;
   }
@@ -176,6 +208,7 @@ export async function planOutingDay(
       ...(Object.keys(weatherByCity).length ? { weatherByCity } : {}),
     }, dependencies, {
       signal: options.signal,
+      cityScopedInterests: options.cityScopedInterests,
       onProgress: (_segment, progress) => options.onProgress?.(frame.day, progress),
       onDraftReady: (segment, snapshot) => snapshots.set(segment, snapshot),
     });
@@ -184,7 +217,10 @@ export async function planOutingDay(
   let { result, snapshots } = await attempt(input);
   // V4.7：长期偏好是软需求，带着它这天排不出时去掉再排一次（“不喜欢爬山”对卡片上的崂山，前两天都排不出）。
   let setAside = false;
-  if (options.retryWithoutPreferences && input.preferences?.length && preferencesMayBlock(result)) {
+  const budgetStopped = options.stopOnBudget && (
+    currentRun()?.root.exhausted || (result.status === "failed" && result.code === "budget_exhausted")
+  );
+  if (!options.signal.aborted && !budgetStopped && options.retryWithoutPreferences && input.preferences?.length && preferencesMayBlock(result)) {
     const again = await attempt({ ...input, preferences: [] });
     if (blockedSegments(again.result) < blockedSegments(result)) {
       ({ result, snapshots } = again);
@@ -201,8 +237,14 @@ export async function planOutingDay(
     });
   });
   // V3.3：这一晚住处没定、也没找到时，方案上照实说终点按哪里估计；V4.2：为赶上早上的固定事项提前出门也写上。
+  const assigned = allocation.days.find((entry) => entry.day === frame.day);
+  const emptyDay = !frame.transfers.length && !(assigned?.visits.length) && !(assigned?.interests.length);
   const told = [frame.early, frame.unsettled, setAside ? PREFERENCES_SET_ASIDE : null].filter((note): note is string => !!note);
-  const noted = told.length && result.status === "draft" ? { ...result, notes: [...told, ...result.notes] } : result;
+  const noted = told.length && result.status === "draft"
+    ? { ...result, notes: [...told, ...result.notes] }
+    : result.status === "no_plan" && result.reason === "no_suitable_places" && emptyDay
+      ? { ...result, explanation: "这一天还没有安排景点或想做的事，可以在对话里补充想去的地方或让助手推荐后再重排。" }
+      : result;
   return {
     day: frame.day, date: frame.date, frame, result: noted, snapshots, discovered,
     ...(Object.keys(weatherByCity).length ? { weather: weatherByCity } : {}),

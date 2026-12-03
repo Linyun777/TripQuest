@@ -1,3 +1,4 @@
+import type { DayTravelMode } from "@tripquest/domain";
 import type { DayDraft, DayPlanningResult } from "./day-planning";
 import { straightMeters } from "./leg-choice";
 import {
@@ -38,6 +39,7 @@ export type DayInterest = NonNullable<PlanningRequirements["freeInterests"]>[num
 };
 
 export interface TransferDayInput {
+  readonly firstDriveCity?: string;
   readonly endPolicy?: "last" | "prefer" | "must";
   readonly explicitStart?: boolean;
   readonly playFrom?: number;
@@ -209,7 +211,9 @@ export function splitDay(input: TransferDayInput): SplitDay {
   }
 
   const usable = (index: number) => bounds[index].endsAt - bounds[index].startsAt >= SHORT_SEGMENT_MINUTES;
-  const cityOf = (index: number) => bounds[index].start.place.cityAdcode ?? bounds[index].end.place.cityAdcode;
+  const cityOf = (index: number) =>
+    (!transfers.length ? input.firstDriveCity : undefined) ??
+    bounds[index].start.place.cityAdcode ?? bounds[index].end.place.cityAdcode;
   const length = (index: number) => bounds[index].endsAt - bounds[index].startsAt;
   const indexes = bounds.map((_, index) => index).filter(usable);
   const visits = bounds.map(() => [] as DayVisit[]);
@@ -277,7 +281,7 @@ export type TransferDayPart =
       readonly to: string;
       readonly departsAt: number;
       readonly arrivesAt: number;
-      readonly mode: string;
+      readonly mode: DayTravelMode | "same_place";
     }
   | {
       readonly kind: "transfer";

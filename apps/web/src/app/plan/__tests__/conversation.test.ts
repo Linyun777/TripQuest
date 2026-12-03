@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { issuePlaceToken } from "../../planning/new/place-token";
 import { fingerprint } from "@tripquest/application/fingerprint";
-import { emptyDraft } from "@tripquest/application/conversation";
+import { emptyDraft, emptyOutingDraft } from "@tripquest/application/conversation";
 import { createChatRunner } from "@tripquest/agent/chat";
 import type { ChatDecisionModel, ChatKnowledgeBase, ChatRunnerDependencies } from "@tripquest/agent/chat";
 import type { NearbyPlaceProvider, ProviderEvidence, WeatherProvider, WebSearchProvider } from "@tripquest/providers";
@@ -134,6 +134,59 @@ const post = (url: string, body: unknown, origin = "http://localhost:3401", meth
 });
 
 describe("V2.1 conversation API", () => {
+  it("recovers the dates of a failed outing request when the next message adds lodging", async () => {
+    let fail = true;
+    const { repository, start, message } = setup([], undefined, undefined, {
+      model: {
+        ...scripted([]),
+        async decide(context) {
+          if (fail) return { decision: { action: "invalid" }, usage: null };
+          const decision = !context.observations.length
+            ? { action: "update_requirements", patch: { dates: { from: "2026-10-24", to: "2026-10-26" } } }
+            : { action: "reply", text: "从哪里出发？", ask: true };
+          return { decision, usage: null };
+        },
+      },
+    });
+    const first = await (await start(post("/api/conversations", {
+      text: "10月24日到25日去松州玩两天，坐高铁，杭州东站出发回杭州东站", mode: "outing",
+    }))).json();
+    expect(first.messages.at(-1)?.tone).toBe("warning");
+    expect((await repository.findConversation(first.conversationId))?.conversation.draft.outing?.dates).toBeNull();
+    fail = false;
+    const response = await message(post(`/api/conversations/${first.conversationId}/messages`, {
+      text: "第一晚住松州，然后想再去海澄住一晚", expectedCount: first.messageCount,
+    }), { params: Promise.resolve({ conversationId: first.conversationId }) });
+    expect(response.status).toBe(200);
+    const saved = (await repository.findConversation(first.conversationId))!.conversation.draft;
+    expect(saved.outing?.dates).toEqual({ from: "2026-10-24", to: "2026-10-25" });
+  });
+
+  it("removes a model-invented return from both the conversation reply and the stored new outing card", async () => {
+    const from = { status: "bound" as const, name: "合成东站", externalId: "SYN-A", city: "990001" };
+    const to = { status: "bound" as const, name: "海合站", externalId: "SYN-B", city: "990002" };
+    const draft = emptyOutingDraft({ name: "海合市", adcode: "990002" });
+    const ticket = { mode: "train" as const, departAt: null, arriveAt: null, arriveDay: "same" as const };
+    const modelDraft = { ...draft, start: from, end: to, endPolicy: "prefer", outing: { ...draft.outing!,
+      dates: { from: "2026-12-04", to: "2026-12-06" }, transports: [
+        { ...ticket, from, to, day: 1, id: "t1" }, { ...ticket, from: to, to: from, day: 3, id: "t2" },
+      ],
+    } };
+    const { start, repository } = setup([], undefined, undefined, {}, {
+      runner: async () => ({ run: async () => ({
+        status: "completed", reply: { text: "高铁往返已记好。", asking: false }, draftChanged: true,
+        draft: modelDraft, counts: { model: 1, searches: 0, weather: 0 }, hints: [], usage: null,
+      }) }),
+      stations: () => { throw new Error("map unavailable"); },
+    });
+    const reply = await (await start(post("/api/conversations", { text: "去海合三天，坐高铁去", mode: "outing" }))).json();
+    expect(reply.status).toBe("ok");
+    expect(JSON.stringify(reply.messages)).not.toContain("高铁往返");
+    const stored = (await repository.findConversation(reply.conversationId))!.conversation.draft;
+    expect(stored.outing?.transports.map((item) => item.id)).toEqual(["t1"]);
+    expect(stored.end).toBeNull();
+  });
+
   it("starts a conversation, stores the turn, and shows the card with live weather", async () => {
     const { repository, start } = setup([
       { action: "search_place", mention: "合成广场", purpose: "start" },
@@ -507,3 +560,4 @@ describe("V2.2 current location and travel on the card", () => {
     expect(edited.card.travel).toMatchObject({ allowed: ["walking", "transit"], prefer: "cheap" });
   });
 });
+

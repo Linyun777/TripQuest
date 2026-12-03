@@ -15,7 +15,7 @@ export function v21ModelBudget(directory: string, now: () => number = Date.now) 
   let used = 0;
   return {
     used: () => used,
-    async beforeRequest(): Promise<void> {
+    async beforeRequest(limit = Infinity): Promise<void> {
       await mkdir(directory, { recursive: true });
       // Same lock as the product's ledger: a directory that exists while someone appends.
       let locked = false;
@@ -29,6 +29,8 @@ export function v21ModelBudget(directory: string, now: () => number = Date.now) 
         }
       }
       try {
+        // 检查和记账在同一个锁内，波次内的并发预约也不能越过本进程上限。
+        if (used >= limit) throw new Error("Run budget exhausted");
         const day = hangzhouDay(now());
         const entry = { version: "local-usage.v1", day, pool: "model", kind: "model", purpose: "eval-v21", at: new Date(now()).toISOString() };
         await appendFile(ledger, `${JSON.stringify(entry)}\n`, { mode: 0o600 });

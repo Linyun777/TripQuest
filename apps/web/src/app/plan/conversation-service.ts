@@ -27,8 +27,9 @@ import { createChatSummarizer, type SummaryInput } from "@tripquest/agent/chat-s
 import { createChatLiveModel } from "@tripquest/agent/chat-live";
 import { createAllocationRequest } from "@tripquest/agent/outing-allocate";
 import { afterOutingTurn, withAfterTurn } from "@tripquest/agent/outing-after-turn";
-import { datesFromCard } from "@tripquest/application/said-dates";
-import { rideHints } from "@tripquest/application/outing-rides";
+import { chinaDate } from "@tripquest/application/opening-hours";
+import { datesFromCard, resumeStayDates } from "@tripquest/application/said-dates";
+import { rideHints, reconcileBoardingDetails, reconcileOutboundRide } from "@tripquest/application/outing-rides";
 import { stayHints, staysLabel } from "@tripquest/application/outing-stays";
 import { createOutingService, changedBoundaryDays, hasSavedOuting, latestGeneration, outingChangeView, outingChatContext, outingReviewView, savedOuting, type OutingReader } from "./outing-service";
 import type { OutingChangeRequest } from "@tripquest/agent/outing-change";
@@ -204,9 +205,21 @@ export function createConversationService(options: ConversationServiceOptions = 
    */
   async function afterTurn(draft: RequirementsDraft, previous: RequirementsDraft, changed: boolean, messages: readonly StoredMessage[], text: string) {
     const userTexts = [...messages.flatMap((message) => (message.role === "user" && message.kind === "text" ? [message.body.text] : [])), text];
+    const outbound = reconcileOutboundRide(draft, previous, userTexts);
+    const guarded = reconcileBoardingDetails(outbound, previous, userTexts);
     const filled = await Promise.resolve()
-      .then(() => afterOutingTurn(draft, userTexts, stations(), AbortSignal.timeout(10_000), { changed, previous }))
+      .then(() => afterOutingTurn(guarded, userTexts, stations(), AbortSignal.timeout(10_000), { changed, previous }))
       .catch(() => null);
+    const completed = filled?.draft ?? guarded;
+    const verified = reconcileOutboundRide(completed, previous, userTexts);
+    if (outbound !== draft || verified !== completed || guarded !== outbound) {
+      const note = outbound !== draft || verified !== completed ? "去程已记入卡片。返程车次可以等确定后再添加。"
+        : "请核对卡片上的车次与时间。";
+      const ask = filled?.ask ?? (!verified.start
+        ? "你实际从哪里出发？可以在卡片的出发地点直接使用当前位置。"
+        : undefined);
+      return { draft: verified, boardingCorrection: true, ask, note };
+    }
     return filled?.note || filled?.ask ? filled : null;
   }
 
@@ -383,11 +396,17 @@ export function createConversationService(options: ConversationServiceOptions = 
       // 偏好读不到时照常对话（只是不带偏好），不让它挡住这一轮。
       const remembered = await Promise.resolve().then(() => preferenceStore().list()).catch(() => []);
       const summary = await rollSummary(conversationId, found, onProgress).catch(() => null);
+      const last = found.messages.at(-1);
+      const previous = found.messages.at(-2);
+      const inputDraft = last?.kind === "notice" && last.role === "assistant" && last.body.tone === "warning" &&
+        previous?.kind === "text" && previous.role === "user"
+        ? resumeStayDates(card, previous.body.text, chinaDate(previous.createdAt), text)
+        : card;
       result = await (await runner()).run(
         {
           ...(remembered.length ? { preferences: remembered.map((item) => ({ text: item.text, category: item.category })) } : {}),
           ...(summary ? { summary } : {}),
-          draft: found.conversation.draft,
+          draft: inputDraft,
           history: historyOf(found.messages).map(({ role, text }) => ({ role, text })),
           userText: text,
           nowMs: now(),
@@ -417,7 +436,7 @@ export function createConversationService(options: ConversationServiceOptions = 
       if (rides) result = { ...result, draft: rides.draft, draftChanged: result.draftChanged || rides.draft !== result.draft };
       // 说明在回复后面，超长时截短模型的话，说明保留。V4.4：有问句时回复里只问这一个。
       const tail = rides ? `${rides.note ?? ""}${rides.ask ?? ""}` : "";
-      const replyText = rides ? withAfterTurn(result.reply.text.slice(0, 1000 - tail.length - 2), rides) : result.reply.text;
+      const replyText = rides ? withAfterTurn("boardingCorrection" in rides ? "" : result.reply.text.slice(0, 1000 - tail.length - 2), rides) : result.reply.text;
       messages.push({
         role: "assistant",
         kind: "text",

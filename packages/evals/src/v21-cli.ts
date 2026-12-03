@@ -48,7 +48,7 @@ import { STAY_CHAT_CASES, STAY_DATASET_VERSION, STAY_PLAN_CASES, stayDatasetDige
 import { OUTING_INTAKE_CASES, OUTING_INTAKE_VERSION, outingIntakeDigest } from "./v211/outing-intake-dataset";
 import { runTransferCase, type TransferRow } from "./v211/transfer-run";
 import { runAllocationCase, type AllocationRow } from "./v211/allocation-run";
-import { runOutingCase, type OutingRow } from "./v211/outing-run";
+import { runOutingCase, withOutingTelemetry, type OutingRow } from "./v211/outing-run";
 import { runCrossDayCase, type CrossDayRow } from "./v211/cross-day-run";
 import { REVIEW_CASES, REVIEW_DATASET_VERSION, reviewDatasetDigest } from "./v32/review-dataset";
 import { runReviewCase, type ReviewRow } from "./v32/review-run";
@@ -68,6 +68,7 @@ import { JUDGE_CASES, JUDGE_DATASET_VERSION, judgeDigest } from "./v47/judge-dat
 import { runJudgeCase, type JudgeRow } from "./v47/judge-run";
 import { REPAIR_CASES, REPAIR_DATASET_VERSION, repairDigest } from "./v47/repair-dataset";
 import { runRepairCase, type RepairRow } from "./v47/repair-run";
+import { CACHE_CASES, cacheDatasetDigest } from "./v29/cache-dataset";
 import { DATES45_CASES, DATES45_DATASET_VERSION, dates45Digest } from "./v45/dates-dataset";
 import { ACCEPT_ALLOCATION_CASES, ACCEPT_CHAT_CASES, ACCEPT_FIX_VERSION, ACCEPT_OUTING_CASES, acceptFixDigest } from "./v211/acceptance-fix-dataset";
 import { OUTING_PLAN_VERSION, outingPlanDigest, TRANSFER_DAY_CASES, ALLOCATION_CASES, OUTING_E2E_CASES, CROSS_DAY_CASES } from "./v211/outing-plan-dataset";
@@ -80,7 +81,7 @@ import { runIntakeCase, runPlanCase, type IntakeRow, type PlanRow } from "./v21/
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const outputRoot = join(root, "eval-results");
-/** One live evaluation run may spend at most this many requests of the daily 200. */
+/** One live evaluation process may spend at most this many requests. */
 const RUN_LIMIT = 150;
 
 function git(): V21Report["git"] {
@@ -94,9 +95,9 @@ function git(): V21Report["git"] {
   }
 }
 
-type Suite = "plan" | "intake" | "intent" | "short" | "adjust" | "info" | "notes" | "knowledge" | "route" | "route-tune" | "talk" | "pref" | "long" | "fix" | "picks" | "e2e" | "city" | "kbcity" | "play" | "shortcity" | "daily" | "stay" | "outing" | "transfer" | "allocation" | "trip" | "crossday" | "accept" | "review" | "lodging" | "split" | "rides" | "reliability" | "stays" | "dates" | "dates45" | "judge" | "repair" | "all";
+type Suite = "plan" | "intake" | "intent" | "short" | "adjust" | "info" | "notes" | "knowledge" | "route" | "route-tune" | "talk" | "pref" | "long" | "fix" | "picks" | "e2e" | "city" | "kbcity" | "play" | "shortcity" | "daily" | "stay" | "outing" | "transfer" | "allocation" | "trip" | "crossday" | "accept" | "review" | "lodging" | "split" | "rides" | "reliability" | "stays" | "dates" | "dates45" | "cache" | "judge" | "repair" | "all";
 /** V2.9 suites run only when named (not in "all"). */
-const V29_SUITES: readonly Suite[] = ["route", "route-tune", "talk", "pref", "long", "fix", "picks", "e2e", "city", "kbcity", "play", "shortcity", "daily", "stay", "outing", "transfer", "allocation", "trip", "crossday", "accept", "review", "lodging", "split", "rides", "reliability", "stays", "dates", "dates45", "judge", "repair"];
+const V29_SUITES: readonly Suite[] = ["route", "route-tune", "talk", "pref", "long", "fix", "picks", "e2e", "city", "kbcity", "play", "shortcity", "daily", "stay", "outing", "transfer", "allocation", "trip", "crossday", "accept", "review", "lodging", "split", "rides", "reliability", "stays", "dates", "dates45", "cache", "judge", "repair"];
 interface Options {
   readonly live: boolean;
   readonly suite: Suite;
@@ -113,7 +114,7 @@ interface Options {
   readonly flow: "day" | "short" | "adjust" | "per_stop" | KnowledgeFlow | "current" | "regex" | "deepseek" | "embedding" | "cascade" | "summary" | "jev" | "jev13" | "no_fill" | "regex+deepseek" | null;
 }
 
-const USAGE = "Usage: --policy scripted|live [--suite plan|intake|intent|short|adjust|info|notes|knowledge|route|route-tune|talk|pref|long|fix|picks|e2e|city|kbcity|play|shortcity|daily|stay|outing|transfer|allocation|trip|crossday|accept|review|lodging|split|rides|reliability|stays|dates|dates45|judge|repair|all] [--router regex|deepseek|regex+deepseek] [--case P10,I03] [--repeat 1-3] [--held-out yes|v292] [--flow day|short|adjust|per_stop|kb|web_only|no_tools|current|regex|deepseek|embedding|cascade|summary|jev|jev13|no_fill|regex+deepseek] (default: the suite's new flow)";
+const USAGE = "Usage: --policy scripted|live [--suite plan|intake|intent|short|adjust|info|notes|knowledge|route|route-tune|talk|pref|long|fix|picks|e2e|city|kbcity|play|shortcity|daily|stay|outing|transfer|allocation|trip|crossday|accept|review|lodging|split|rides|reliability|stays|dates|dates45|cache|judge|repair|all] [--router regex|deepseek|regex+deepseek] [--case P10,I03] [--repeat 1-3] [--held-out yes|v292] [--flow day|short|adjust|per_stop|kb|web_only|no_tools|current|regex|deepseek|embedding|cascade|summary|jev|jev13|no_fill|regex+deepseek] (default: the suite's new flow)";
 
 /**
  * --policy scripted|live, --suite plan|intake|intent|all (intent: the V2.3 cases only),
@@ -134,19 +135,19 @@ function parse(argv: readonly string[]): Options {
   const repeat = Number(values.get("--repeat") ?? "1");
   const heldOut = values.get("--held-out");
   const flow = values.get("--flow") ?? null;
-  const suites = ["plan", "intake", "intent", "short", "adjust", "info", "notes", "knowledge", "route", "route-tune", "talk", "pref", "long", "fix", "picks", "e2e", "city", "kbcity", "play", "shortcity", "daily", "stay", "outing", "transfer", "allocation", "trip", "crossday", "accept", "review", "lodging", "split", "rides", "reliability", "stays", "dates", "dates45", "judge", "repair", "all"];
+  const suites = ["plan", "intake", "intent", "short", "adjust", "info", "notes", "knowledge", "route", "route-tune", "talk", "pref", "long", "fix", "picks", "e2e", "city", "kbcity", "play", "shortcity", "daily", "stay", "outing", "transfer", "allocation", "trip", "crossday", "accept", "review", "lodging", "split", "rides", "reliability", "stays", "dates", "dates45", "cache", "judge", "repair", "all"];
   const flows = ["day", "short", "adjust", "per_stop", "kb", "web_only", "no_tools", "current", "regex", "deepseek", "embedding", "cascade", "summary", "jev", "jev13", "no_fill", "regex+deepseek"];
   if (!["scripted", "live"].includes(policy) || !suites.includes(suite) ||
     ![1, 2, 3].includes(repeat) || (heldOut !== undefined && heldOut !== "yes" && heldOut !== "v292") || (flow !== null && !flows.includes(flow)) || !["regex", "deepseek", "regex+deepseek"].includes(values.get("--router") ?? "regex")) {
     throw new Error(USAGE);
   }
-  const known = new Set([
+  const known = new Set((suite === "cache" ? CACHE_CASES : [
     ...ALL_PLAN_CASES, ...INTAKE_CASES, ...INTENT_PLAN_CASES, ...INTENT_INTAKE_CASES, ...SHORT_PLAN_CASES, ...SHORT_INTAKE_CASES,
     ...ADJUST_PLAN_CASES, ...ADJUST_INTAKE_CASES, ...INFO_CASES, ...NOTES_CASES, ...KNOWLEDGE_CASES,
     ...ROUTE_CASES, ...TALK_CASES, ...PREF_CASES, ...LONG_CASES, ...FIX_CASES, ...V292_ROUTE_CASES, ...PICK_CASES, ...ROUTE_E2E_CASES, ...CITY_CASES, ...KB_CITY_CASES, ...PLAY_CASES, ...YUNLING_SHORT_CASES,
     ...DAILY_CITY_CASES, ...STAY_PLAN_CASES, ...STAY_CHAT_CASES, ...OUTING_INTAKE_CASES,
     ...TRANSFER_DAY_CASES, ...ALLOCATION_CASES, ...OUTING_E2E_CASES, ...CROSS_DAY_CASES, ...REVIEW_CASES, ...LODGING_CASES, ...SPLIT_CHAT_CASES, ...SPLIT_OUTING_CASES,
-  ].map((item) => item.id));
+  ]).map((item) => item.id));
   const cases = values.has("--case") ? new Set(values.get("--case")!.split(",")) : null;
   if (cases && [...cases].some((id) => !known.has(id))) throw new Error("Unknown case");
   return { live: policy === "live", suite: suite as Suite, cases, repeat, heldOut: heldOut === "yes", newHoldout: heldOut === "v292", router: (values.get("--router") ?? "regex") as Options["router"], flow: flow as Options["flow"] };
@@ -170,10 +171,7 @@ async function liveModels() {
   const { createReviewRequest, createJudgeRequest } = await import("@tripquest/agent/outing-review-live");
   const { profile } = resolveProfile(config, profileId, process.env);
   const budget = v21ModelBudget(outputRoot);
-  const beforeRequest = async () => {
-    if (budget.used() >= RUN_LIMIT) throw new Error("Run budget exhausted");
-    await budget.beforeRequest();
-  };
+  const beforeRequest = () => budget.beforeRequest(RUN_LIMIT);
   const options = { config, profileId, environment: process.env, beforeRequest };
   return {
     budget,
@@ -394,7 +392,11 @@ async function main() {
       const allocator = models.allocator();
       for (const item of asked) {
         if (controller.signal.aborted) break;
-        trips.push(await evalCase("trips", item.id, () => runOutingCase(item, "live", { day: models.day, allocator, reviewer: models.reviewer(), judge: models.judge() })));
+        trips.push(await evalCase(
+          "trips", item.id,
+          () => runOutingCase(item, "live", { day: models.day, allocator, reviewer: models.reviewer(), judge: models.judge() }),
+          withOutingTelemetry,
+        ));
       }
     }
   }
@@ -500,7 +502,7 @@ async function main() {
   }
   // V2.9 conversations (chitchat and advice, preferences, long conversations): live model only.
   const conversations: ConversationRow[] = [];
-  const v29Sets: Record<string, readonly ConversationCase[]> = { talk: TALK_CASES, pref: PREF_CASES, long: LONG_CASES, fix: FIX_CASES, e2e: ROUTE_E2E_CASES, city: CITY_CASES, kbcity: KB_CITY_CASES, daily: DAILY_CITY_CASES, stay: STAY_CHAT_CASES, outing: OUTING_INTAKE_CASES, accept: ACCEPT_CHAT_CASES, split: SPLIT_CHAT_CASES, rides: RIDES_CASES, stays: STAYS_CASES, dates: DATES_CASES, dates45: DATES45_CASES };
+  const v29Sets: Record<string, readonly ConversationCase[]> = { talk: TALK_CASES, pref: PREF_CASES, long: LONG_CASES, fix: FIX_CASES, e2e: ROUTE_E2E_CASES, city: CITY_CASES, kbcity: KB_CITY_CASES, daily: DAILY_CITY_CASES, stay: STAY_CHAT_CASES, outing: OUTING_INTAKE_CASES, accept: ACCEPT_CHAT_CASES, split: SPLIT_CHAT_CASES, rides: RIDES_CASES, stays: STAYS_CASES, dates: DATES_CASES, dates45: DATES45_CASES, cache: CACHE_CASES };
   if (models && v29Sets[suite]) {
     const asked = v29Sets[suite].filter((item) => (heldOut || !item.heldOut) && (!cases || cases.has(item.id)));
     for (let round = 0; round < repeat; round += 1) {
@@ -512,7 +514,7 @@ async function main() {
         // V3.6：rides 题集每轮之后补交通（--flow no_fill 是之前的产品）。
         // V4.3：stays 题集每轮之后走产品的补卡片（认“住在哪”、挪车的日子、补交通）。
         // V4.4：dates 题集同样每轮之后走产品的补卡片。
-        const afterTurn = suite === "stays" ? staysAfterTurn : suite === "dates" || suite === "dates45" ? datesAfterTurn : suite === "rides" && flow !== "no_fill" ? fillRidesAfterTurn : undefined;
+        const afterTurn = suite === "stays" ? staysAfterTurn : suite === "dates" || suite === "dates45" || suite === "cache" ? datesAfterTurn : suite === "rides" && flow !== "no_fill" ? fillRidesAfterTurn : undefined;
         conversations.push(await evalCase("conversations", item.id, () => runConversationRow(suite as ConversationRow["suite"], item, models.chat, summarize, afterTurn)));
       }
     }
@@ -531,6 +533,7 @@ async function main() {
     startedAt: new Date().toISOString(),
     git: git(),
     datasets: {
+      ...(suite === "cache" ? { cache: { version: "context-cache.v1", digest: cacheDatasetDigest(), cases: CACHE_CASES.length } } : {}),
       intake: { version: INTAKE_DATASET_VERSION, digest: intakeDatasetDigest(), cases: INTAKE_CASES.length },
       plan: { version: PLAN_DATASET_VERSION, digest: planDatasetDigest(), cases: ALL_PLAN_CASES.length },
       intent: {

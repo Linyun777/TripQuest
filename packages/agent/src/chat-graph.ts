@@ -74,6 +74,66 @@ const namedAs = (name: string, mention: string) => {
   return plain(name).startsWith(plain(mention)) || plain(mention).includes(plain(name));
 };
 /**
+ * 明显是具体地点或组合关键词、绝不是地级市/直辖市/自治州的名字（出游搜地点前跳过注定失败的 resolveCity）。
+ * 绝不排除真城市常见尾字（山/湖/江/河/海/岛/泉/潭/坊/峰/池/口/门/峡/陵/城/镇/关/港/里/湾）。
+ */
+const OBVIOUSLY_NOT_CITY = new RegExp(
+  "(?:" +
+    "站|机场|航站楼|码头|港口|停车场|出入口|入口|出口|门口|大门|正门|南门|北门|东门|西门|" +
+    "酒店|宾馆|民宿|客栈|公寓|青旅|度假村|" +
+    "景区|景点|风景区|旅游区|度假区|公园|湿地|园林|花园|乐园|游乐园|动物园|植物园|植物馆|庄园|园区|" +
+    "博物馆|博物院|美术馆|科技馆|纪念馆|图书馆|展览馆|展馆|艺术馆|天文馆|海洋馆|水族馆|体育馆|体育场|" +
+    "寺|庙|祠|庵|塔|教堂|故宫|" +
+    "街|路|广场|商圈|商场|市场|书店|影院|剧院|夜市|大排档|" +
+    "餐厅|饭店|餐馆|饭馆|面馆|小吃|美食|火锅|烧烤|茶馆|茶楼|酒楼|咖啡|酒吧|奶茶|" +
+    "大学|学院|校区|学校|医院|大厦|大楼|中心|基地|附近|周边|一带|片区" +
+  ")$",
+);
+
+export function mayBeCityName(mention: string): boolean {
+  const trimmed = mention.trim();
+  if (!/^[\u4e00-\u9fff]{2,12}$/.test(trimmed)) return false;
+  return !OBVIOUSLY_NOT_CITY.test(trimmed);
+}
+
+/** 明显属于城际铁路/机场枢纽的名称（排除景区、地铁、酒店等）。 */
+const TRANSIT_HUB_NAME = /(?:高铁|火车|动车|城际)站|(?:国际)?机场|航站楼|^[\u4e00-\u9fff]{2,5}[东西南北]站$/;
+const TRANSIT_HUB_EXCLUDE = /博物馆|纪念馆|公园|广场|景区|遗址|旧址|地铁|公交|索道|客运|酒店|宾馆|饭店/;
+const RIDE_INTENT = /高铁|动车|火车|城际|飞机|航班|机票/;
+const VISIT_STATION_INTENT = /(?:参观|打卡|逛|游览).{0,6}(?:火车站|高铁站|车站|机场)/;
+const WANTS_CURRENT_START = /从(?:我|自己)?(?:当前|现在)(?:的)?(?:位置|定位|地方)出发|从我这(?:里|儿)?出发/;
+
+function isTransitHub(name: string, categoryCode?: string): boolean {
+  if (categoryCode) {
+    const codes = categoryCode.split("|");
+    if (codes.some((code) => code.startsWith("1502") || code.startsWith("150104"))) return true;
+  }
+  return TRANSIT_HUB_NAME.test(name) && !TRANSIT_HUB_EXCLUDE.test(name);
+}
+
+/** 出游卡片尚未手动指定城市时，按去程到达站/住宿/地点/兴趣反推目的地城市编码（跳过出发城市）。 */
+function outingDestinationCity(draft: RequirementsDraft): string | null {
+  if (draft.mode !== "outing" || !draft.outing) return null;
+  const origin = (draft.start?.status === "bound" ? draft.start.city : undefined) ?? draftCity(draft).adcode;
+  const isDest = (city: string | null | undefined): city is string => !!city && city !== origin;
+  for (const ride of draft.outing.transports) {
+    if (ride.to?.status === "bound" && isDest(ride.to.city)) return ride.to.city;
+  }
+  for (const stay of draft.outing.stays ?? []) {
+    if (isDest(stay.city.adcode)) return stay.city.adcode;
+  }
+  for (const night of draft.outing.lodging) {
+    if (night.place?.status === "bound" && isDest(night.place.city)) return night.place.city;
+  }
+  for (const visit of draft.visits) {
+    if (visit.place.status === "bound" && isDest(visit.place.city)) return visit.place.city;
+  }
+  for (const interest of draft.interests) {
+    if (isDest(interest.city?.adcode)) return interest.city!.adcode;
+  }
+  return null;
+}
+/**
  * V2.10：这一轮从卡片上拿掉的地点和兴趣（按名称比，兴趣编号删掉后会被新兴趣重用）。
  * 回复里出现名称的前 4 个字就算提到了（“湖滨步行街逛逛”对“湖滨步行街那条”）。
  */
@@ -617,6 +677,7 @@ async function runTurn(
   // c / w / k 都是本轮的临时引用。模型选择引用，服务端再映射回真实地点或出处；
   // 不接受模型自造的供应商 ID，也不把上一轮的检索结果当成本轮已经核实的事实。
   const candidates = new Map<string, ChatCandidate>();
+  const candidateCategories = new Map<string, string>();
   const searchedMentions = new Set<string>();
   let feedback: ChatDecisionContext["feedback"] = null;
   let pending: unknown;
@@ -708,6 +769,13 @@ async function runTurn(
     feedback = { code: index > 0 ? `${code} (action ${index + 1}; earlier ones ran)` : code };
   };
 
+  const choiceHint = () => {
+    const waiting = choosable(draft).flatMap(([target, place]) =>
+      place?.status === "choose" ? [`${target} (options 1-${place.choices.length})`] : []);
+    if (waiting.length) return `waiting: ${waiting.join(", ")}`;
+    return 'no choice is pending; omit patch.choose. For a searched place, use {"candidate":"<returned id>"} in the intended place field';
+  };
+
   // Schema 只保证动作形状；这里检查本轮是否有权执行、预算是否足够、引用是否存在。
   // 失败提示交回模型修正，但执行权始终在代码中，不能靠提示词约定这些边界。
   const guard = (next: ChatAction): string | null => {
@@ -733,16 +801,65 @@ async function runTurn(
         if (result.status === "ok" && result.draft.mode === "short" && result.draft.date && result.draft.date !== today) {
           return `short_is_today: mode "short" is for today (${today}) only; for ${result.draft.date} make a day plan (mode "day")`;
         }
-        if (result.status === "ok") return null;
+        if (result.status === "ok") {
+          // 出游模式：用户说了“从当前位置出发”，不能把出发站写进 start 覆盖当前位置。
+          if (
+            draft.mode === "outing" &&
+            !draft.start &&
+            next.patch.start &&
+            "candidate" in next.patch.start &&
+            WANTS_CURRENT_START.test(input.userText)
+          ) {
+            const startCandidate = candidates.get(next.patch.start.candidate);
+            const isStationStart = !!startCandidate && (
+              (result.draft.outing?.transports.some(
+                (ride) => ride.from?.status === "bound" && ride.from.externalId === startCandidate.externalId,
+              ) ?? false) ||
+              isTransitHub(startCandidate.name, candidateCategories.get(next.patch.start.candidate))
+            );
+            if (isStationStart) {
+              return `start_is_current: the user asked to start from their current location; set start to {"current":true} and keep "${startCandidate.name}" in addTransports/updateTransports.from`;
+            }
+          }
+          // 出游模式：有高铁/飞机交通时，不能把车站或机场写进游玩地点 visits。
+          if (draft.mode === "outing" && next.patch.addVisits?.length && !VISIT_STATION_INTENT.test(input.userText)) {
+            const hasRide = (result.draft.outing?.transports.some((ride) => ride.mode === "train" || ride.mode === "flight") ?? false) ||
+              RIDE_INTENT.test(userTexts.join("\n"));
+            const transportIds = new Set(
+              (result.draft.outing?.transports ?? []).flatMap((ride) => [
+                ride.from?.status === "bound" ? ride.from.externalId : null,
+                ride.to?.status === "bound" ? ride.to.externalId : null,
+              ]).filter((id): id is string => !!id),
+            );
+            if (hasRide) {
+              for (const visit of next.patch.addVisits) {
+                if (visit.role === "fixed") continue;
+                const ids = "candidate" in visit.place
+                  ? [visit.place.candidate]
+                  : "choose" in visit.place
+                    ? visit.place.choose.candidates
+                    : [];
+                const hub = ids
+                  .map((id) => ({ id, candidate: candidates.get(id) }))
+                  .find(({ id, candidate }) => candidate && (
+                    transportIds.has(candidate.externalId) ||
+                    isTransitHub(candidate.name, candidateCategories.get(id))
+                  ));
+                if (hub?.candidate) {
+                  return `station_not_a_visit: "${hub.candidate.name}" is a station or airport, not a sightseeing visit; put stations/airports in addTransports or updateTransports (from/to), never in addVisits`;
+                }
+              }
+            }
+          }
+          return null;
+        }
         // V4.6：住处越过行程那晚，写明几晚、哪晚越界、怎么办。
         const night = result.code === "night_outside_dates" ? nightOutsideHint(draft, next.patch) : null;
         if (night) return night;
         if (OUTING_HINTS[result.code]) return `${result.code}: ${OUTING_HINTS[result.code]}`;
         if (result.code !== "unknown_choice") return result.code;
         // 错误反馈列出正在等待选择的字段和有效序号，给模型可执行的修正范围（V2.11：含出游的住处 n1 和交通的起止站 t1:from）。
-        const waiting = choosable(draft)
-          .flatMap(([target, place]) => (place?.status === "choose" ? [`${target} (options 1-${place.choices.length})`] : []));
-        return `unknown_choice; sent ${JSON.stringify(next.patch.choose ?? [])}; waiting: ${waiting.join(", ") || "none"}`;
+        return `unknown_choice; sent ${JSON.stringify(next.patch.choose ?? [])}; ${choiceHint()}`;
       }
       case "change_outing":
         return outingChangeProblem(next.request, input.trip?.outing);
@@ -845,11 +962,35 @@ async function runTurn(
     weatherRefreshes += dates.size;
   };
 
+  type CityResolution = Awaited<ReturnType<NonNullable<ChatRunnerDependencies["cities"]>["resolveCity"]>>;
+  /** 本轮城市解析缓存（含查不到的词），避免同一城市名或 adcode 反复发行政区查询。 */
+  const resolvedCities = new Map<string, Promise<CityResolution | null>>();
+  const lookupCity = (query: string): Promise<CityResolution | null> => {
+    if (!dependencies.cities) return Promise.resolve(null);
+    const key = query.trim();
+    if (!key) return Promise.resolve(null);
+    const cached = resolvedCities.get(key);
+    if (cached) return cached;
+    const pending = bounded(controller.signal, limits.providerMs, (signal) =>
+      dependencies.cities!.resolveCity(key, { signal })).catch(() => null).then((found) => {
+      if (!found) {
+        resolvedCities.delete(key);
+        return null;
+      }
+      if (found.status === "ok") {
+        const done = Promise.resolve(found);
+        resolvedCities.set(found.data.adcode, done);
+        resolvedCities.set(found.data.name, done);
+      }
+      return found;
+    });
+    resolvedCities.set(key, pending);
+    return pending;
+  };
+
   /** V2.11：外地城市的名称（查不到就说“外地”，不让编码出现在回复里）。 */
   const nameOfCity = async (adcode: string) => {
-    if (!dependencies.cities) return "外地";
-    const found = await bounded(controller.signal, limits.providerMs, (signal) =>
-      dependencies.cities!.resolveCity(adcode, { signal })).catch(() => null);
+    const found = await lookupCity(adcode);
     return found?.status === "ok" ? found.data.name : "外地";
   };
   /** V2.11：外地的地点或城市不进卡片，记下来给页面，并告诉模型。 */
@@ -903,9 +1044,7 @@ async function runTurn(
     const addInterests = await Promise.all(patch.addInterests.map(async (item) => {
       if (typeof item === "string" || !item.cityName) return item;
       const { cityName, ...rest } = item;
-      const found = dependencies.cities
-        ? await bounded(controller.signal, limits.providerMs, (signal) => dependencies.cities!.resolveCity(cityName, { signal })).catch(() => null)
-        : null;
+      const found = await lookupCity(cityName);
       return found?.status === "ok" ? { ...rest, city: { adcode: found.data.adcode, name: found.data.name } } : rest;
     }));
     return { ...patch, addInterests };
@@ -930,10 +1069,9 @@ async function runTurn(
         counts.searches += 1;
         searchedMentions.add(searchKey);
         // V2.11 出游：搜的是一个城市（“从杭州坐高铁去云岭”搜了“云岭”）就不给候选，按名字模糊命中的地点会被当成车站
-        // 绑上（O06 三次都绑成第一个结果）；告诉模型去搜那个城市的车站或机场。
-        if (draft.mode === "outing" && dependencies.cities) {
-          const city = await bounded(controller.signal, limits.providerMs, (signal) =>
-            dependencies.cities!.resolveCity(next.mention, { signal })).catch(() => null);
+        // 绑上（O06 三次都绑成第一个结果）；告诉模型去搜那个城市的车站或机场。明显是具体地点的词直接跳过行政区查询。
+        if (draft.mode === "outing" && dependencies.cities && mayBeCityName(next.mention)) {
+          const city = await lookupCity(next.mention);
           if (city?.status === "ok") {
             observations.push({
               tool: "search_place",
@@ -948,9 +1086,7 @@ async function runTurn(
         report({ tool: "search_place", subject: next.mention });
         // V2.10：先在卡片的城市里找；找不到再全国找（用户点名的地点可能在别的城市，如乌镇、云岭山）。
         // V2.11 出游：模型说了城市（车站、机场、住处常在别的城市）就先在那个城市里找。
-        const askedCity = draft.mode === "outing" && next.city && dependencies.cities
-          ? await bounded(controller.signal, limits.providerMs, (signal) => dependencies.cities!.resolveCity(next.city!, { signal })).catch(() => null)
-          : null;
+        const askedCity = draft.mode === "outing" && next.city ? await lookupCity(next.city) : null;
         const cityAdcode = askedCity?.status === "ok" ? askedCity.data.adcode : draftCity(draft).adcode;
         const search = (scope: PlaceSearchRequest["scope"]) => bounded(controller.signal, limits.providerMs, (signal) =>
           dependencies.places.searchPlaces({ query: next.mention, scope, limit: 5 }, { signal })).catch((error) => {
@@ -994,9 +1130,8 @@ async function runTurn(
           return;
         }
         // V2.11：什么都没找到，而搜的其实是一个城市（D02 把“岚溪市”当地点搜）：按说了这个城市处理。
-        if (!reply.data.items.length && !citySaid && dependencies.cities) {
-          const city = await bounded(controller.signal, limits.providerMs, (signal) =>
-            dependencies.cities!.resolveCity(next.mention, { signal })).catch(() => null);
+        if (!reply.data.items.length && !citySaid && dependencies.cities && mayBeCityName(next.mention)) {
+          const city = await lookupCity(next.mention);
           if (city?.status === "ok" && city.data.adcode !== draftCity(draft).adcode) {
             observations.push({ tool: "search_place", mention: next.mention, purpose: next.purpose, candidates: [] });
             await cityNamed(city.data);
@@ -1024,7 +1159,7 @@ async function runTurn(
             if (there?.status === "ok") add(there.data.items);
           }
           for (const adcode of new Set(extra.flatMap((place) => (place.cityAdcode ? [place.cityAdcode] : [])))) {
-            const city = await bounded(controller.signal, limits.providerMs, (signal) => dependencies.cities!.resolveCity(adcode, { signal })).catch(() => null);
+            const city = await lookupCity(adcode);
             if (city?.status === "ok") cityNames.set(adcode, city.data.name);
           }
           if (extra.length) {
@@ -1045,6 +1180,7 @@ async function runTurn(
             ...(labeled && place.cityAdcode && cityNames.has(place.cityAdcode) ? { cityName: cityNames.get(place.cityAdcode)! } : {}),
           };
           candidates.set(id, candidate);
+          if (place.categoryCode) candidateCategories.set(id, place.categoryCode);
           return candidate;
         });
         observations.push({ tool: "search_place", mention: next.mention, purpose: next.purpose, candidates: found });
@@ -1066,12 +1202,22 @@ async function runTurn(
         // V2.11：只在日常的城市还没确定时（缺省杭州）；确定后外地的地点进不了卡片。
         const placesCity = citySaid || cityFixed(draft) || draft.mode === "outing" ? null : cityFromPlaces(draft);
         if (placesCity && placesCity !== draftCity(draft).adcode && dependencies.cities) {
-          const named = await bounded(controller.signal, limits.providerMs, (signal) =>
-            dependencies.cities!.resolveCity(placesCity, { signal })).catch(() => null);
+          const named = await lookupCity(placesCity);
           if (named?.status === "ok") {
             draft = { ...draft, city: { adcode: named.data.adcode, name: named.data.name, source: "places" } };
             observations.push({ tool: "city_changed", city: named.data.name, ...elsewhereOf(draft) });
             await refreshWeather();
+          }
+        }
+        // 出游模式：卡片城市还停在定位地/缺省地时，自动同步到明确的目的地城市（避免标题和后续搜索停在出发地）。
+        if (draft.mode === "outing" && !citySaid && (!draft.city || draft.city.source === "located") && dependencies.cities) {
+          const destination = outingDestinationCity(draft);
+          if (destination && destination !== draftCity(draft).adcode) {
+            const named = await lookupCity(destination);
+            if (named?.status === "ok") {
+              draft = { ...draft, city: { adcode: named.data.adcode, name: named.data.name, source: "places" } };
+              draftChanged = true;
+            }
           }
         }
         return;
@@ -1081,8 +1227,7 @@ async function runTurn(
           observations.push({ tool: "set_city", city: null, failure: "unavailable" });
           return;
         }
-        const reply = await bounded(controller.signal, limits.providerMs, (signal) =>
-          dependencies.cities!.resolveCity(next.city, { signal })).catch(() => null);
+        const reply = await lookupCity(next.city);
         if (reply?.status !== "ok") {
           observations.push({ tool: "set_city", city: null, failure: reply?.status === "failure" ? `not_a_city: ${next.city}` : "unavailable" });
           return;
@@ -1293,7 +1438,7 @@ async function runTurn(
           // V2.11 验收复测：choose 的 target 写错时说清楚有哪些写法（只说“Invalid input”时模型连发同样的写法）。
           const badTarget = parsed.error.issues.some((issue) => issue.path[0] === "patch" && issue.path[1] === "choose");
           const fields = unknownPatchKey ? `; patch fields are ${Object.keys(draftPatchSchema.shape).join(", ")}`
-            : badTarget ? `; choose target is one of: ${choosable(draft).filter(([, place]) => place?.status === "choose").map(([target]) => target).join(", ") || "none waiting"}`
+            : badTarget ? `; ${choiceHint()}`
               : "";
           repair(`invalid_action_shape; actions.${index}: ${issues.join("; ")}${fields}`, 0);
           return { step: state.step + 1 };

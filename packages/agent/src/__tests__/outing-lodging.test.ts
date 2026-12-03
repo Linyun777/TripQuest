@@ -192,4 +192,69 @@ describe("V3.3 lodging", () => {
     });
     expect(lodgingOf(night1)).toEqual([[1, "DEMO-FOOD", "user"], [2, "DEMO-CAFE", "suggested"]]);
   });
+
+  it("filters junk interest POIs, ignores far-suburb outliers when another interest is near the station, and avoids residential lodging names", async () => {
+    const station = summary("DEMO-START");
+    const nearCenter: PlaceSummary = {
+      ...summary("DEMO-CAFE"),
+      ref: { provider: "amap", externalId: "HOTPOT-CITY" },
+      name: "市区火锅店",
+      categoryCode: "050117",
+      location: { longitude: station.location.longitude + 0.02, latitude: station.location.latitude, coordinateSystem: "gcj02" },
+    };
+    const farSuburb: PlaceSummary = {
+      ...summary("DEMO-PARK"),
+      ref: { provider: "amap", externalId: "PANDA-SUBURB" },
+      name: "远郊熊猫基地",
+      categoryCode: "110200",
+      location: { longitude: station.location.longitude, latitude: station.location.latitude + 0.16, coordinateSystem: "gcj02" },
+    };
+    const travelAgency: PlaceSummary = {
+      ...farSuburb,
+      ref: { provider: "amap", externalId: "PANDA-AGENCY" },
+      name: "熊猫旅行社",
+      categoryCode: "170200",
+      location: { longitude: station.location.longitude - 0.2, latitude: station.location.latitude, coordinateSystem: "gcj02" },
+    };
+    const residentialHotel: PlaceSummary = {
+      ...asHotel("DEMO-CAFE"),
+      ref: { provider: "amap", externalId: "RES-1" },
+      name: "阳光小区公寓",
+      location: nearCenter.location,
+    };
+    const realHotel: PlaceSummary = {
+      ...asHotel("DEMO-FOOD"),
+      ref: { provider: "amap", externalId: "HOTEL-REAL" },
+      name: "演示全季酒店",
+      location: { longitude: nearCenter.location.longitude + 0.002, latitude: nearCenter.location.latitude, coordinateSystem: "gcj02" },
+    };
+    const asked: PlaceSearchRequest[] = [];
+    const customProvider = {
+      findRoutes: fixture.findRoutes.bind(fixture),
+      searchPlaces: async (request: PlaceSearchRequest) => {
+        asked.push(request);
+        const items = request.query === "酒店"
+          ? [residentialHotel, realHotel]
+          : request.query === "看熊猫"
+            ? [travelAgency, farSuburb]
+            : request.query === "吃火锅"
+              ? [nearCenter]
+              : [];
+        return { status: "ok" as const, data: { items, truncated: false }, evidence: planningFixtureEvidence(now()) };
+      },
+    };
+    const pureInterests: OutingInput = {
+      ...input,
+      visits: [],
+      interests: [{ id: "i1", text: "吃火锅" }, { id: "i2", text: "看熊猫" }],
+      transports: [{ day: 1, mode: "train", from: at("DEMO-FOOD"), to: at("DEMO-START"), departAt: "08:00", arriveAt: "09:00", arriveDay: "same" }],
+    };
+    const split = { days: [{ day: 1, visits: [], interests: ["i1"] }, { day: 2, visits: [], interests: ["i2"] }] };
+    const [choice] = await chooseLodging(lodgingSegments(pureInterests), pureInterests, split, outingFrames(pureInterests), customProvider, signal());
+    expect(choice).toMatchObject({ center: "interests" });
+    // 跳过熊猫旅行社，并忽略 17km 远郊离群点，按市区火锅店附近挑酒店；排除“小区”，选中正规酒店。
+    const hotelSearch = asked.find((req) => req.query === "酒店")!;
+    expect(hotelSearch.scope).toMatchObject({ kind: "nearby", center: nearCenter.location });
+    expect(choice!.place?.place.ref.externalId).toBe("HOTEL-REAL");
+  });
 });

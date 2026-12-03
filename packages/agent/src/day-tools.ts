@@ -78,13 +78,30 @@ const routeSchema = z.discriminatedUnion("status", [
 ]);
 
 /**
- * V3.5：景点类的地点类型；明显不是景点的高德分类：餐饮 05、购物 06（0610 是景区里的商业街，不算）、生活服务 07（游客
- * 接待中心、邮局）、公司企业 17（旅行社：成都东站旁搜“熊猫”的第一个结果是 170200）。
+ * V3.5：景点类的地点类型；明显不是景点的高德分类：汽车/摩托 01–04、餐饮 05、购物 06（0610 景区商业街除外）、
+ * 生活服务 07、医疗 09、住宿酒店 10、商务住宅 12、政府机构 13、交通设施（停车场/车站/出入口）15、金融 16、
+ * 公司企业 17、道路附属 18、门牌 1904、公共设施 20。另外排除停车场、出入口、售票处、卫生间等附属节点。
  */
 const SIGHT_KINDS = new Set(["city_spot", "big_scenic", "hike", "water"]);
-function plainlyNotSight(code: string | undefined): boolean {
+const NON_ACTIVITY_FACILITY_NAME = /(?:停车场|停车库|地下车库|出入口|洗手间|卫生间|公厕|厕所)(?:[（(][^）)]*[）)])?$/;
+const SIGHT_AUXILIARY_NAME = /(?:停车场|停车库|地下车库|出入口|入口|出口|售票处|售票窗口|检票口|游客中心|游客接待中心|洗手间|卫生间|公厕|厕所|公交站|地铁站)(?:[（(][^）)]*[）)])?$/;
+
+function plainlyNotActivity(code: string | undefined, name: string | undefined, query: string): boolean {
   const first = (code ?? "").split("|")[0] ?? "";
-  return /^(05|07|17)/.test(first) || (first.startsWith("06") && !first.startsWith("0610"));
+  if (/^(1509|2003)/.test(first) && !/停车|厕所|卫生间/.test(query)) return true;
+  if (name && NON_ACTIVITY_FACILITY_NAME.test(name.trim()) && !NON_ACTIVITY_FACILITY_NAME.test(query)) return true;
+  return false;
+}
+
+function plainlyNotSight(code: string | undefined, name?: string): boolean {
+  const first = (code ?? "").split("|")[0] ?? "";
+  if (
+    /^(0[1-5]|07|09|10|12|13|15|16|17|18|1904|20)/.test(first) ||
+    (first.startsWith("06") && !first.startsWith("0610"))
+  ) {
+    return true;
+  }
+  return Boolean(name && SIGHT_AUXILIARY_NAME.test(name.trim()));
 }
 
 /** V3.4：全城搜过的记在去重记录里的写法（和普通搜索的键放在一起，检查点不用改）。 */
@@ -383,21 +400,26 @@ export class DayToolExecutor {
       if ("failureCode" in wider) break;
       found = wider;
     }
-    // V3.5（stages/V3.5.md §3.6）：模型说要找景点类（kind）时，去掉明显不是景点的结果（餐饮、购物、生活服务：成都东站旁
-    // 搜“熊猫”的旅行社、快闪店）；去掉后一个不剩，不等模型重复，直接在全城按相关度搜一次（同 V3.4 的那一步）。
+    // V3.5（stages/V3.5.md §3.6）：去掉任何搜索都不应作为游玩点的停车场/公厕/出入口；模型说要找景点类（kind）时，
+    // 再去掉明显不是景点的结果（餐饮、购物、酒店、交通设施、生活服务、公司企业等）；去掉后一个不剩，直接在全城按相关度搜一次。
     let dropped = 0;
-    const sights = (result: typeof found) => {
-      if ("failureCode" in result || !search.kind || !SIGHT_KINDS.has(search.kind)) return result;
-      const kept = result.selections.filter((selection) => !plainlyNotSight(selection.place.categoryCode));
+    const isSightSearch = Boolean(search.kind && SIGHT_KINDS.has(search.kind));
+    const filterCandidates = (result: typeof found) => {
+      if ("failureCode" in result) return result;
+      const kept = result.selections.filter((selection) => {
+        if (plainlyNotActivity(selection.place.categoryCode, selection.place.name, search.query)) return false;
+        if (isSightSearch && plainlyNotSight(selection.place.categoryCode, selection.place.name)) return false;
+        return true;
+      });
       dropped += result.selections.length - kept.length;
       return { selections: kept, excludedCount: result.excludedCount };
     };
     const before = found;
-    found = sights(found);
+    found = filterCandidates(found);
     if (!cityWide && !("failureCode" in before) && before.selections.length && !("failureCode" in found) && !found.selections.length) {
       cityWide = true;
       this.searchKeys.add(cityWideKey(search.key));
-      found = sights(await near(0));
+      found = filterCandidates(await near(0));
     }
     if (!("failureCode" in found) && dropped) found = { ...found, excludedCount: found.excludedCount + dropped };
     const wide = cityWide ? { cityWide: CITY_WIDE_NOTE } : radiusMeters > 3000 ? { radiusMeters } : {};

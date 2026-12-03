@@ -16,7 +16,7 @@
 docs
 notes
 eval-results
-agent-models.local.json
+**/agent-models.local.json
 **/.env
 **/.env.*
 !**/.env.example
@@ -29,3 +29,10 @@ agent-models.local.json
 backups
 data
 .DS_Store
+
+# Keep nested checkouts and local repository metadata out of the build context.
+**/.worktrees
+**/.aoci
+**/aoci.txt
+**/aoci.*.txt
+**/AGENTS.md.backup.*

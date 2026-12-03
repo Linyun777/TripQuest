@@ -34,6 +34,7 @@ export interface V21Report {
   readonly startedAt: string;
   readonly git: { readonly sha: string; readonly dirty: boolean | null };
   readonly datasets: {
+    readonly cache?: { readonly version: string; readonly digest: string; readonly cases: number };
     readonly intake: { readonly version: string; readonly digest: string; readonly cases: number };
     readonly plan: { readonly version: string; readonly digest: string; readonly cases: number };
     readonly intent?: { readonly version: string; readonly digest: string; readonly cases: number; readonly heldOutIncluded: boolean };
@@ -126,6 +127,41 @@ export function summarizePlan(rows: readonly PlanRow[]) {
     fallbacks: rows.filter((row) => row.fallback).length,
     walking: drafts.length ? Math.round(drafts.reduce((total, row) => total + (row.totalWalkingMinutes ?? 0), 0) / drafts.length) : null,
   };
+}
+
+function renderPlanningTelemetry(report: V21Report): string[] {
+  const sections = [
+    { label: "一日规划", rows: report.plan },
+    { label: "多日出游", rows: report.trips ?? [] },
+  ];
+  const data: string[] = [];
+  for (const { label, rows } of sections) {
+    for (const policy of ["scripted", "live"] as const) {
+      const selected = rows.filter((row) => row.policy === policy);
+      const times = selected.flatMap((row) => row.elapsedMs !== undefined ? [row.elapsedMs] : []).sort((a, b) => a - b);
+      if (!times.length) continue;
+      const inputs = selected.flatMap((row) => row.inputTokens !== undefined ? [row.inputTokens] : []);
+      const input = inputs.reduce((total, count) => total + count, 0);
+      const cache = selected.reduce((total, row) => ({
+        hit: total.hit + (row.cache?.hit ?? 0),
+        miss: total.miss + (row.cache?.miss ?? 0),
+      }), { hit: 0, miss: 0 });
+      const measured = cache.hit + cache.miss;
+      const rate = measured && inputs.length === selected.length && measured === input ? pct(cache.hit, measured) : "—";
+      const middle = Math.floor(times.length / 2);
+      const median = times.length % 2 ? times[middle]! : (times[middle - 1]! + times[middle]!) / 2;
+      const p90 = times[Math.ceil(times.length * 0.9) - 1]!;
+      data.push(
+        `| ${label} | ${policy === "live" ? "模型" : "规则"} | ${times.length} | ${median} | ${p90} | ${inputs.length ? input : "—"} | ${measured ? `${cache.hit} / ${cache.miss}` : "—"} | ${rate} |`,
+      );
+    }
+  }
+  return data.length ? [
+    "## 规划耗时与输入缓存", "",
+    "| 链路 | 策略 | 样本 | 耗时中位数 ms | P90 ms | 已上报输入 tokens | 已上报命中 / 未命中 | 缓存命中率 |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...data, "",
+  ] : [];
 }
 
 const MODE_LABEL: Record<string, string> = { walking: "步", transit: "公交", taxi: "打车", bicycling: "骑", driving: "驾" };
@@ -499,6 +535,7 @@ export function renderV21(report: V21Report): string {
       "",
     );
   }
+  lines.push(...renderPlanningTelemetry(report));
   lines.push(...renderFar(report.plan), ...renderIntent(report), ...renderShort(report), ...renderAdjust(report), ...renderInfo(report), ...renderWebUse(report), ...renderNotes(report), ...renderKnowledge(report), ...renderV29(report), ...renderPicks(report.picks ?? [], report.repeat ?? 1), ...renderPlay(report.play ?? []));
   lines.push(...renderReview(report.reviews));
   lines.push(...renderLodging(report.lodgings));

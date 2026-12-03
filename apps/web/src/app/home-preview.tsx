@@ -73,12 +73,12 @@ export function HomePreview() {
                 : "relative transition-transform duration-300 ease-(--ease-out) -rotate-[1.6deg] group-hover:-rotate-[0.45deg] group-hover:-translate-y-1"
             }
           >
-            {/* 顶部半透明莫兰迪和纸胶带 */}
+            {/* 顶部半透明天空和纸胶带 */}
             <span
               className={
                 isDaily
-                  ? "pointer-events-none absolute -top-2.5 left-1/2 z-20 h-5 w-20 -translate-x-1/2 -rotate-[2.4deg] rounded-[4px] border border-white/70 bg-lake-200/55 shadow-[0_2px_8px_-3px_rgb(38_43_45/0.18)] backdrop-blur-md"
-                  : "pointer-events-none absolute -top-2.5 left-1/2 z-20 h-5 w-20 -translate-x-1/2 rotate-[2.4deg] rounded-[4px] border border-white/70 bg-lake-200/55 shadow-[0_2px_8px_-3px_rgb(38_43_45/0.18)] backdrop-blur-md"
+                  ? "pointer-events-none absolute -top-2.5 left-1/2 z-20 h-5 w-20 -translate-x-1/2 -rotate-[2.4deg] rounded-[4px] border border-white/75 bg-lake-200/60 shadow-[0_2px_8px_-3px_rgb(22_30_49/0.16)] backdrop-blur-md"
+                  : "pointer-events-none absolute -top-2.5 left-1/2 z-20 h-5 w-20 -translate-x-1/2 rotate-[2.4deg] rounded-[4px] border border-white/75 bg-lake-200/60 shadow-[0_2px_8px_-3px_rgb(22_30_49/0.16)] backdrop-blur-md"
               }
             />
 
@@ -120,9 +120,9 @@ export function HomePreview() {
                           <span className="tabular w-10 shrink-0 text-right text-xs font-medium text-ink-soft">
                             {stop.time}
                           </span>
-                          <div className="min-w-0 flex-1 rounded-2xl border border-white/85 bg-white/62 px-3.5 py-2 shadow-[0_2px_10px_-6px_rgb(38_43_45/0.12)]">
+                          <div className="min-w-0 flex-1 rounded-2xl border border-white/85 bg-white/68 px-3.5 py-2 shadow-[0_2px_10px_-6px_rgb(22_30_49/0.12)]">
                             <p className="flex items-center gap-2 text-sm font-medium text-ink">
-                              <span className="grid size-4.5 shrink-0 place-items-center rounded-full bg-lake-600 text-[10px] font-semibold text-white">
+                              <span className="morandi-cta grid size-4.5 shrink-0 place-items-center rounded-full text-[10px] font-semibold text-white">
                                 {index + 1}
                               </span>
                               <span className="truncate">{stop.name}</span>
@@ -160,9 +160,9 @@ export function HomePreview() {
                               ? { duration: 0.12 }
                               : { ...SPRING_SNAPPY, delay: 0.06 + index * 0.05 }
                           }
-                          className="flex items-start gap-3 rounded-2xl border border-white/85 bg-white/62 px-3.5 py-2.5 shadow-[0_2px_10px_-6px_rgb(38_43_45/0.12)]"
+                          className="flex items-start gap-3 rounded-2xl border border-white/85 bg-white/68 px-3.5 py-2.5 shadow-[0_2px_10px_-6px_rgb(22_30_49/0.12)]"
                         >
-                          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-xl bg-lake-50 text-lake-600">
+                          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-xl bg-lake-50/90 text-lake-600 ring-1 ring-lake-200/60">
                             <Icon className="size-3.5" />
                           </span>
                           <div className="min-w-0 flex-1">

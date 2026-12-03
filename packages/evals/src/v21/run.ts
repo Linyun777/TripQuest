@@ -115,6 +115,9 @@ export interface PlanRow {
   readonly fareYuan: number | null;
   readonly legModes: readonly string[];
   readonly routeRequests: number;
+  readonly elapsedMs?: number;
+  readonly inputTokens?: number;
+  readonly cache?: { readonly hit: number; readonly miss: number };
   readonly stops: readonly string[];
   /** V4.2：方案里各站的地点编号、没排进去的“想去”地点和原因（规划可靠性题判分用）。 */
   readonly chosen?: readonly string[];
@@ -257,6 +260,7 @@ export async function runPlanCase(
   });
   const outcome = result.status === "completed" ? result.outcome : result.status;
   const interests = Object.keys(item.satisfiedBy).length;
+  const usage = result.usage;
   const base = {
     suite: "plan" as const,
     caseId: item.id,
@@ -266,6 +270,11 @@ export async function runPlanCase(
     outcomeMatched: outcome === item.expect,
     interests,
     modelRequests: result.counts.model,
+    elapsedMs: result.elapsedMs,
+    ...(usage ? { inputTokens: usage.inputTokens } : {}),
+    ...(usage?.cacheHitTokens != null && usage.cacheMissTokens != null
+      ? { cache: { hit: usage.cacheHitTokens, miss: usage.cacheMissTokens } }
+      : {}),
     searches: world.searches,
     ...(result.status === "failed" ? { failureCode: result.code, ...(result.hints?.length ? { hints: result.hints } : {}) } : {}),
   };
@@ -342,3 +351,4 @@ function onFoot(draft: DayDraft): number {
     return total;
   }, 0);
 }
+

@@ -38,7 +38,7 @@ export default async function AccountPage() {
   const { createdAt, usage } = await readAccount(user.id);
 
   return (
-    <div className="min-h-dvh bg-paper">
+    <div className="min-h-dvh">
       <AppShell
         active="account"
         user={user}

@@ -330,7 +330,9 @@ function daySummary(input: OutingInput, day: GeneratedDay | undefined): string {
   const stops = day.result.parts.flatMap((part) => (part.kind === "plan"
     ? part.draft.activities.map((activity) => {
       const name = part.draft.places.find((place) => place.placeId === activity.placeId)?.name ?? "";
-      return `${clock(activity.startsAt)}-${clock(activity.endsAt)} ${name.slice(0, 20)}`;
+      return activity.openArrival
+        ? `${clock(activity.startsAt)}到达 ${name.slice(0, 20)}`
+        : `${clock(activity.startsAt)}-${clock(activity.endsAt)} ${name.slice(0, 20)}`;
     })
     : []));
   void input;
@@ -787,7 +789,12 @@ export async function trySuggestions(
     const day = replanned.find((item) => item.day === fix.day);
     const slot = day?.result.status === "draft"
       ? day.result.parts.flatMap((part) => (part.kind === "plan" ? part.draft.activities.filter((activity) => activity.interest === adopted.added)
-        .map((activity) => `${clock(activity.startsAt)}–${clock(activity.endsAt)} 在${part.draft.places.find((place) => place.placeId === activity.placeId)?.name ?? ""}`) : []))[0]
+        .map((activity) => {
+          const name = part.draft.places.find((place) => place.placeId === activity.placeId)?.name ?? "";
+          return activity.openArrival
+            ? `${clock(activity.startsAt)} 到达${name}（自由活动）`
+            : `${clock(activity.startsAt)}–${clock(activity.endsAt)} 在${name}`;
+        }) : []))[0]
       : undefined;
     kept.push({ fix, tried: `已试排：第 ${fix.day} 天加“${fix.text}”后${slot ? ` ${slot}` : "排得上"}`.slice(0, 120) });
   }

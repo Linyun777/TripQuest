@@ -28,7 +28,7 @@ export default async function TripsPage() {
   const trips = await readTrips(user.id);
 
   return (
-    <div className="min-h-dvh bg-paper">
+    <div className="min-h-dvh">
       <AppShell
         active="trips"
         user={user}

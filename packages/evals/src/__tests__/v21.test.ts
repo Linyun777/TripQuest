@@ -86,9 +86,11 @@ describe("V2.1 evaluation harness", () => {
     const directory = mkdtempSync(join(tmpdir(), "v21-budget-"));
     try {
       const budget = v21ModelBudget(directory, () => V21_NOW);
-      await budget.beforeRequest();
-      await budget.beforeRequest();
+      const reservations = await Promise.allSettled(Array.from({ length: 4 }, () => budget.beforeRequest(2)));
       const lines = readFileSync(join(directory, "local-usage.jsonl"), "utf8").trim().split("\n");
+      expect(reservations.filter((result) => result.status === "fulfilled")).toHaveLength(2);
+      expect(reservations.filter((result) => result.status === "rejected").map((result) => result.reason.message))
+        .toEqual(["Run budget exhausted", "Run budget exhausted"]);
       expect(lines).toHaveLength(2);
       expect(JSON.parse(lines[0])).toMatchObject({ pool: "model", purpose: "eval-v21" });
       expect(budget.used()).toBe(2);

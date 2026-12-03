@@ -52,11 +52,13 @@ export function Composer({
     send();
   }
 
+  const canSend = !disabled && Boolean(text.trim());
+
   return (
     <div
       className={cn(
-        "flex items-end gap-2 rounded-[26px] border border-line bg-surface p-2 pl-4 shadow-card",
-        "transition-shadow focus-within:border-lake-200 focus-within:shadow-float",
+        "glass-card flex items-end gap-2 rounded-[26px] p-2 pl-4",
+        "transition-[box-shadow,border-color,background-color] duration-200 focus-within:border-lake-200 focus-within:bg-white/84 focus-within:ring-2 focus-within:ring-lake-500/20",
       )}
     >
       <textarea
@@ -70,17 +72,17 @@ export function Composer({
         onKeyDown={onKeyDown}
         placeholder={placeholder}
         aria-label="输入消息"
-        className="max-h-[180px] min-h-10 flex-1 resize-none bg-transparent py-2 text-[15px] leading-6 outline-none placeholder:text-ink-faint"
+        className="max-h-[180px] min-h-10 flex-1 resize-none bg-transparent py-2 text-[15px] leading-6 text-ink outline-none placeholder:text-ink-faint"
       />
       <button
         type="button"
         onClick={send}
-        disabled={disabled || !text.trim()}
+        disabled={!canSend}
         aria-label="发送"
         className={cn(
-          "grid size-10 shrink-0 place-items-center rounded-full bg-lake-600 text-white transition-[background-color,transform]",
-          "hover:bg-lake-700 active:scale-95 disabled:bg-line-strong",
-          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lake-600",
+          "grid size-10 shrink-0 place-items-center rounded-full text-white transition-[opacity,transform,box-shadow] duration-150 ease-(--ease-out)",
+          "active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lake-600",
+          canSend ? "morandi-cta" : "bg-line-strong/80 text-white/90 shadow-none",
         )}
       >
         <ArrowUp className="size-5" />

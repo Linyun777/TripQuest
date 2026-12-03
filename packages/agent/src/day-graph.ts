@@ -72,7 +72,7 @@ export function createDayPlanningRunner(dependencies: DayRunnerDependencies): Da
 interface DayRunState {
   readonly tools?: DayToolSnapshot;
   readonly counts: DayCounts;
-  readonly usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null;
+  readonly usage: DayPlanningResult["usage"];
   readonly pending?: unknown;
   readonly action?: DayAction;
   readonly feedback: DayDecisionContext["feedback"];
@@ -127,13 +127,20 @@ async function runDay(
     active();
     options.onProgress({ phase, counts: { ...counts } });
   };
-  const addUsage = (reported: { inputTokens: number; outputTokens: number; totalTokens: number } | null) => {
+  const addUsage = (reported: DayRunState["usage"]) => {
     if (!reported) return run.usage;
-    const usage = run.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    const usage: NonNullable<DayRunState["usage"]> = run.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
     return {
+      ...usage,
       inputTokens: usage.inputTokens + reported.inputTokens,
       outputTokens: usage.outputTokens + reported.outputTokens,
       totalTokens: usage.totalTokens + reported.totalTokens,
+      ...(reported.cacheHitTokens == null ? {} : {
+        cacheHitTokens: (usage.cacheHitTokens ?? 0) + reported.cacheHitTokens,
+      }),
+      ...(reported.cacheMissTokens == null ? {} : {
+        cacheMissTokens: (usage.cacheMissTokens ?? 0) + reported.cacheMissTokens,
+      }),
     };
   };
   // 节点内的对象只是工作副本；每步结束都把计数、工具事实和待执行动作写回图状态。

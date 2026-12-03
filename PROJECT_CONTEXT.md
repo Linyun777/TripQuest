@@ -1,51 +1,77 @@
 # TripQuest 工程导读
 
-## 业务链路
+TripQuest 是 TypeScript 全栈旅行助手。用户在对话里说需求，系统规划日常一日、附近短途或多日出游；旅途中可以报告进度、修改剩余安排。AI 全栈是交付方向，Agent 工程是技术重点。本文说明当前工程边界与源码入口，运行和部署结果以实际检查为准。
 
-用户说出需求 → 分流与专门 Agent 整理需求卡 → 用户确认需求 → 搜索地点与路线 → 确定性排程和校验 → 候选方案 → 用户确认 → 事务写入新版本。
+## 用户流程与业务保护
 
-日常模式支持一日与逐站短途；出游模式支持 1–7 天、固定与跨夜交通、住处、多城和跨天调整。规划卡片支持地图选点起终点、逐日时段覆盖、默认最后一站结束以及票面发到时间录入，车次与进站余量参与确定性校验。出游总控用一张 LangGraph StateGraph 承接分配、生成和修改，复用一日规划能力。用户说出的日期、住宿晚数和每晚城市由确定性代码核对；未指定的交通和车站可以补为可修改的暂定项。免登录 `/demo` 在浏览器内复用同一套排程与独立校验逻辑。
+需求对话 → 可编辑需求卡片 → 生成候选 → 查看行程与修改差异 → 用户确认 → 服务端检查权限、基础版本和硬约束 → 保存。聊天本身不会直接覆盖正式行程。
 
-## 分流与出游审查
+时间、路程、固定事项、已完成事实和修改范围由代码检查。模型可以提出推荐、调用调查或试排工具，但不能绕过校验；没有可行方案是合法结果。未验证的营业、价格和预约信息保持未知或给出处，不当成硬事实。
 
-`INTENT_ROUTER=regex+deepseek` 是默认分流：规则有把握时直接决定，拿不准时调用模型，失败退回规则。专门对话 Agent 按分流结果调用，共用轮次预算。
+规划卡片支持在地图上搜索或用当前位置识别起终点，编辑全程默认或单日时段，以及填写车站、发车和到站日期时间。出游从实际起点查询去车站的路线，将进站余量留在发车前。跨城自驾在目的城市挑选活动，从实际出发地核对第一程。开放末站按到达事件保存，次日出发地独立设置。
 
-出游审查默认 `OUTING_REVIEW=single`：代码发现空闲、未排上的兴趣等问题，模型提出结构化改动；直接修复需通过代码复查，增加兴趣的建议先试排，再交给用户选择。`off` 关闭审查，`on` 与 `single` 等价。
+页面还提供地图、当前位置与导航入口、旅行信息问答、文档知识库、长期偏好、我的行程和账号。注册需要邀请码；数据在服务端按用户隔离。
 
-可选实验 `OUTING_REVIEW=agent` 使用带工具循环的审查-修复 Agent，调用一日规划器试排改动，并加入对照需求清单的整体判断。长期偏好和整体判断清单也随这个开关启用；该路径尚未成为默认方案。登记表用 `kind: agent | step` 区分带工具循环的 Agent 与单步模型调用。
+## 目录分工
 
-## 边界与取舍
-
-- **模型产生候选，代码裁决约束。** Zod 检查结构；领域和应用层检查时间、交通、固定事项、已完成事实及修改范围。未知路线保持未知，无法排出是合法结果。
-- **确认绑定基础状态。** 候选指纹、版本、权限和幂等性在服务端复核；过期候选不能覆盖较新的行程，Agent 无权直接写正式安排。
-- **分开保存不同状态。** 业务计划、实际进度、对话、长任务、图检查点及运行记录各有职责，避免用聊天记录代替业务状态。
-- **同仓库 Web 与 Worker。** PostgreSQL 同时承担业务存储、任务租约、LangGraph 检查点和 pgvector 检索，不额外引入消息队列或向量服务。
-- **真实数据临时查询与生产边界。** 开发默认 `TRIPQUEST_DEPLOYMENT_MODE=local`，受邀部署需显式配置 `invited` 与有限的 `MODEL_DAILY_LIMIT`；持久化保留地点标识、名称和自有内容，展示信息实时查。fixture 与 live 来源分开，测试使用合成数据。
-- **认证、额度与站长观测。** Better Auth 管理凭证与会话，应用补充邀请码、按用户隔离的仓库、基于 advisory lock 的个人/全站并发额度账本，以及 `/ops` 按根运行汇总的费用、工具耗时与用户反馈视图。
-- **长任务按执行方式恢复。** 演示任务由 Worker 与图检查点恢复；真实对话长任务在 Web 服务登记，刷新可重新接上，服务重启中断后由用户继续，不承诺外部请求恰好执行一次。
-
-## 按链路阅读源码
-
-| 关注点 | 入口 |
+| 区域 | 职责 |
 | --- | --- |
-| 对话页面与状态同步 | `apps/web/src/app/plan/chat-workspace.tsx`、`chat-controller.tsx` |
-| 整理需求与专门 Agent | `apps/web/src/app/plan/conversation-service.ts` → `packages/agent/src/chat-agents.ts`、`chat-agent-prompts.ts` |
-| 一日规划 | `apps/web/src/app/plan/plan-service.ts` → `packages/agent/src/day-graph.ts` → `packages/application/src/day-planning.ts` |
-| 出游编排与审查 | `packages/agent/src/outing-graph.ts`、`outing-allocate.ts`、`outing-review.ts`、`outing-repair.ts`、`outing-judge.ts` |
-| 日期、住宿与交通补全 | `packages/application/src/said-dates.ts`、`outing-stays.ts`、`outing-rides.ts` → `packages/agent/src/outing-after-turn.ts` |
-| 地点与路线 | `packages/providers/src/contracts.ts`、`server/amap.ts` |
-| 途中调整与确认 | `apps/web/src/app/plan/adjust-service.ts` → `packages/application/src/real-adjust.ts`、`day-confirmation.ts` |
-| 领域校验 | `packages/domain/src/candidate-validation.ts`、`day-validation.ts` |
-| 用户隔离与写入 | `packages/db/src/schema.ts`、`repository.ts`、`conversation-repository.ts` |
-| 长任务与运行记录 | `apps/web/src/app/plan/jobs.ts`、`packages/db/src/job-repository.ts`、`packages/agent/src/runs.ts` |
-| Worker 与检查点 | `apps/worker/src/worker.ts`、`loop.ts`、`execute.ts`、`checkpointer.ts` |
-| 检索与回答 | `packages/rag/src/ingest.ts`、`retrieve.ts`、`chat.ts` |
-| 每日起终点与地图选点 | `apps/web/src/app/plan/boundary-picker.tsx`、`boundary-controls.tsx`、`packages/application/src/transfer-day.ts` |
-| 免登录演示与站长观测 | `apps/web/src/app/demo/demo-schedule.ts`、`apps/web/src/app/ops/view.tsx`、`packages/db/src/ops.ts`、`model-prices.ts` |
-| 生产配置与运维发布 | `apps/web/src/app/deployment/config.ts`、`health.ts`、`deploy/README.md`、`scripts/deploy.mjs` |
+| `apps/web` | Next.js 页面、React 交互、HTTP 路由、服务端业务组装；实时对话任务在单个常驻 Web 进程执行 |
+| `packages/agent` | LangGraph 编排、需求理解与问答、日程/出游规划、审查、工具调用、模型适配及运行记录 |
+| `packages/application` | 应用命令、确认协议、候选与保存契约、规划和修改用例 |
+| `packages/domain` | 领域模型、确定性约束、时间和候选校验；可独立测试 |
+| `packages/providers` | 地点/路线等外部能力的统一契约、真实高德适配与虚构 fixture |
+| `packages/db` | Drizzle schema/迁移、按用户绑定的 Repository、业务持久化、用量账本和任务元数据 |
+| `packages/auth` | Better Auth 会话、用户名密码、邀请码、拥有者 CLI、停用与删除 |
+| `packages/rag` | 自有语料切分、向量/关键词召回、重排、引用与入库 CLI；使用同一个 PostgreSQL/pgvector |
+| `apps/worker` | 旧演示任务队列与 PostgreSQL Checkpointer；不代替真实对话任务的执行进程 |
+| `packages/evals` | 受控模型/地点世界、评测题和质量检查；与真实供应商验证区分 |
+| `deploy`、`Dockerfile`、`scripts/deploy.mjs` | 生产容器、Caddy、启动检查、维护发布和备份恢复 |
 
-## 如何理解测试
+如果熟悉 Spring MVC，可从“Route Handler → Service → Repository → PostgreSQL”理解服务端。Next.js 页面和 React 组件属于展示层；Agent 是由 Service 调用的规划能力，领域校验与数据库事务仍由代码负责。
 
-`domain` 和 `application` 测试验证业务约束；`providers` 用注入的假请求检查外部接口边界；`agent` 检查结构化动作、预算和编排。`evals` 使用固定虚构世界，把人工预期和评分器分开；脚本策略结果只反映工程行为。真实服务质量需要使用自己的账号另行评估。
+## 一条对话如何执行
 
-`db`、`auth`、部分 Web / Worker / RAG 测试使用真实 PostgreSQL，但只允许 `_test` 数据库。迁移源码、测试源码与虚构题集随仓库提供，运行报告与本地数据不入库。运行方式见根 README 和各包 README。
+1. [对话接口](apps/web/src/app/api/conversations/handlers.ts)检查会话、请求格式和来源；[会话解析](apps/web/src/app/auth/session.ts)从服务端会话取得用户，不相信请求自带的用户编号。
+2. [对话服务](apps/web/src/app/plan/conversation-service.ts)读取当前卡片、历史和偏好，组装模型、地点及知识能力；[Agent 入口](packages/agent/src/chat-index.ts)处理结构化动作。
+3. [规划服务](apps/web/src/app/plan/plan-service.ts)组装一日、短途及出游相关流程；[出游图](packages/agent/src/outing-graph.ts)复用日程规划，并保持分配、逐天生成、审查与修改的边界。
+4. [应用规划契约](packages/application/src/day-planning.ts)和[领域包](packages/domain/README.md)规定候选及确定性检查；模型输出不直接写正式业务状态。
+5. [确认接口](apps/web/src/app/api/planning/confirm/confirm-handler.ts)验证凭据与确认，Repository 在用户归属、版本和约束复核后保存。
+
+[上下文布局](packages/agent/src/context-layout.ts)控制对话和一日规划请求的 JSON 键序。[出游波次选择](packages/agent/src/outing-wave.ts)按城市与兴趣处理逐天依赖。并行波次结束后，出游图按天号依次记录草稿。开关见[环境配置模板](.env.example)。
+
+对话路由、工具、运行记录的分类见[Agent 登记表](packages/agent/src/agents/registry.ts)。登记为步骤的摘要、信息整理等不等同于独立 Agent。
+
+## 长任务、账本与数据库
+
+[实时任务](apps/web/src/app/plan/jobs.ts)在 Web 进程里持有事件与中止信号；[任务仓库](packages/db/src/job-repository.ts)保存状态、进度和心跳。刷新可以接上同一进程中的任务；进程重启后的恢复以已保存的业务结果为边界，用户决定是否继续，不承诺任意模型步骤都能恢复。
+
+业务行程、对话记录、任务元数据和旧 Worker 的 Agent Checkpointer 分开。真实第三方详情不进入 Checkpointer。当前只部署一个 Web 实例，多实例需要另行设计任务归属和停止信号。
+
+[用量账本](packages/db/src/usage.ts)在请求前预留次数，通过 PostgreSQL 事务和 advisory lock 保证多用户并发不超过个人/全站上限。生产必须配置有限的 `MODEL_DAILY_LIMIT`，0 可暂停新模型请求；次数上限不等于金额上限，失败请求也保守计数。
+
+站长从账号页进入[费用与运行](apps/web/src/app/ops/view.tsx)。[模型传输层](packages/agent/src/live.ts)在每次实际尝试后更新同一份预留凭证；[站长查询](packages/db/src/ops.ts)按受邀者和根运行汇总，跨天、子任务和自动修复都能追溯到单次规划。
+
+[数据库指南](packages/db/README.md)说明表与 Repository；[认证指南](packages/auth/README.md)说明邀请码和账号管理。所有数据库测试只连 `*_test` 库。
+
+## 外部数据与运行方式
+
+模型服务商和模型通过仓库外的 `agent-models.local.json` 及环境变量选择，沿用 LangChain 的 Chat Completions 适配，不在客户端保存服务端密钥。
+
+真实地点模式需要明确开启。开发环境默认采用 `local`；生产默认关闭真实服务，只有 `TRIPQUEST_DEPLOYMENT_MODE=invited` 且开关、密钥和模型配置齐全时启用。该标记不是供应商授权，也不开放公共注册。
+
+只长期保存地点编号、名称和自有对话/计划。坐标、地址、营业、路线和天气实时查询，显示时区分真实、虚构和未知数据。问答的外部网页保留出处；自有知识文档存在 pgvector 相关表中。
+
+本地启动见[README](README.md)。生产使用同一个应用镜像运行 Web、可选 Worker 和运维 CLI，Caddy 提供 HTTPS；[部署指南](deploy/README.md)包含构建、维护更新、健康检查和备份恢复。生产构建不依赖开发数据库或真实配置，真实供应商可用性需要单独验证。
+
+## 推荐阅读顺序
+
+先读一个页面及其接口，再跟到 Service、Agent、校验和 Repository：
+
+1. [对话控制器](apps/web/src/app/plan/chat-controller.tsx)：用户操作如何变成请求，NDJSON 进度如何显示，确认卡片怎样触发后续操作。
+2. [对话服务](apps/web/src/app/plan/conversation-service.ts)与[规划服务](apps/web/src/app/plan/plan-service.ts)：依赖在哪里组装，模型和确定性代码怎样分工。
+3. [出游图](packages/agent/src/outing-graph.ts)与[领域指南](packages/domain/README.md)：图中各步的职责、工具结果与校验反馈。
+4. [确认接口](apps/web/src/app/api/planning/confirm/confirm-handler.ts)、[Repository](packages/db/src/repository.ts)与[用量账本](packages/db/src/usage.ts)：用户确认、版本保护、事务及并发额度。
+5. [部署配置检查](apps/web/src/app/deployment/config.ts)与[发布脚本](scripts/deploy.mjs)：开发环境如何变成可运行、可恢复的受邀服务。
+
+让网页端 GPT 带读时，要求它依据当前文件指出输入、输出、调用者及失败处理，区分实现、测试结论与未验证的供应商能力。

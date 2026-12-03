@@ -54,6 +54,8 @@ interface DayBoundary {
   readonly endPolicy?: EndPolicy;
 }
 export interface OutingPlanInput {
+  /** 明确的游玩城市。首日跨城自驾从实际起点行驶，活动在此城市内查询。 */
+  readonly destinationCity?: string;
   readonly endPolicy?: EndPolicy;
   readonly boundaries?: Readonly<Record<string, DayBoundary>>;
   readonly dates: { readonly from: string; readonly to: string };
@@ -76,6 +78,7 @@ export interface OutingPlanInput {
 
 /** 一天的框架：起止地点、起止时刻、当天的固定交通、扣掉交通和固定事项后的可用分钟数、经过的城市。 */
 export interface DayFrame {
+  readonly firstDriveCity?: string;
   readonly endPolicy?: EndPolicy;
   readonly explicitStart?: boolean;
   readonly playFrom?: number;
@@ -131,6 +134,21 @@ export function outingDayCount(input: Pick<OutingPlanInput, "dates">): number {
   return Math.round((Date.parse(input.dates.to) - Date.parse(input.dates.from)) / 86_400_000) + 1;
 }
 
+function firstDriveCity(input: OutingPlanInput): string | undefined {
+  if (!input.travel.allowed.includes("driving") || input.noDriving?.includes(1) || input.transports.some((ride) => ride.day === 1)) {
+    return undefined;
+  }
+  const origin = (input.boundaries?.[input.dates.from]?.start ?? input.start.place).place.cityAdcode;
+  if (!origin) return undefined;
+  const destinations = new Set([
+    ...input.visits.filter((visit) => !visit.day || visit.day === 1).map((visit) => visit.place.place.cityAdcode),
+    ...input.interests.filter((interest) => !interest.day || interest.day === 1).map((interest) => interest.city),
+  ].filter((city): city is string => !!city && city !== origin));
+  const destination = input.destinationCity ?? lodgingPlace(input, 1)?.place.cityAdcode ??
+    (destinations.size === 1 ? [...destinations][0] : undefined);
+  return destination !== origin ? destination : undefined;
+}
+
 /**
  * 每一天的框架（§3.6 第 1 条）。第 n 天从前一晚住处（第 1 天从出发地点）到当晚住处（最后一天到结束地点）。
  * V3.3（§3.1）：住处没定时按“人在哪”往下接——这天的终点用这天最后一趟交通的到达点（如成都东站），没有就用这天
@@ -139,9 +157,11 @@ export function outingDayCount(input: Pick<OutingPlanInput, "dates">): number {
 export function outingFrames(input: OutingPlanInput): DayFrame[] {
   const count = outingDayCount(input);
   const frames: DayFrame[] = [];
+  const driveCity = firstDriveCity(input);
   let previousEnd = input.start.place;
   for (let day = 1; day <= count; day += 1) {
     const date = addDays(input.dates.from, day - 1);
+    const activityCity = day === 1 ? driveCity : undefined;
     const boundary = input.boundaries?.[date];
     const ordinaryStart = boundary?.startsAt ?? (day === 1 ? input.start.at : null) ?? input.dailyWindow.startsAt;
     const rides = input.transports.filter((item) => item.day === day);
@@ -163,10 +183,12 @@ export function outingFrames(input: OutingPlanInput): DayFrame[] {
     const early = !boundary?.startsAt && !input.endPolicy && !arrived && !(day === 1 && input.start.at) ? earlyStart(usual, fixedToday) : null;
     const opening = early?.startsAt ?? usual;
     // 第一天从车站坐车出发、没说几点出发：按车次估计的出发时刻开始这一天（长途最早 7 点走，不被 9 点的时间窗卡住）。
-    const leaveEarly = day === 1 && !input.start.at && !boundary?.startsAt && !input.endPolicy;
+    const leaveEarly = day === 1 && !input.start.at && !boundary?.startsAt;
     const transfers = timeTransfers(rides, before, opening, leaveEarly);
     const first = transfers[0];
-    const startsAt = leaveEarly && first && first.departAt - first.bufferMinutes < opening ? first.departAt - first.bufferMinutes : opening;
+    const startsAt = leaveEarly && first
+      ? Math.max(0, Math.min(opening, first.departAt - first.bufferMinutes))
+      : opening;
     // 最后一天从结束地点坐车走（“最后从云岭南站坐高铁回杭州”）：这趟出游在上车时结束，下车后不再回结束地点。
     const leaving = day === count ? transfers.at(-1) : undefined;
     const boardsAtEnd = !input.endPolicy && !boundary?.end && !!leaving && !leaving.nextDay &&
@@ -197,7 +219,7 @@ export function outingFrames(input: OutingPlanInput): DayFrame[] {
     const anchors = [before, after, ...transfers.flatMap((item) => [item.transfer.from, item.transfer.to])];
     const window = { startsAt: clock(startsAt), endsAt: clock(Math.max(startsAt, endsAt)) };
     const pieces = splitDay({
-      date, window, start: before, end: after, endPolicy: policy,
+      date, window, start: before, end: after, endPolicy: policy, firstDriveCity: activityCity,
       ...(earlyRide ? { playFrom: minutes(ordinaryStart), postRideStart: boundary?.start } : {}),
       transfers: transfers.map((item) => item.transfer), visits: [], interests: [],
     }).segments;
@@ -207,7 +229,7 @@ export function outingFrames(input: OutingPlanInput): DayFrame[] {
       .reduce((total, visit) => total + minutes(visit.endsAt!) - minutes(visit.startsAt!), 0);
     frames.push({
       day,
-      date, endPolicy: policy,
+      date, endPolicy: policy, firstDriveCity: activityCity,
       conflictingEnd,
       missingStart: !!input.endPolicy && day > 1 && !earlyRide && !arrived && !boundary?.start && !lodgingPlace(input, day - 1),
       ...(earlyRide ? { playFrom: minutes(ordinaryStart), postRideStart: boundary?.start } : {}),
@@ -225,7 +247,10 @@ export function outingFrames(input: OutingPlanInput): DayFrame[] {
         city: piece.city, start: piece.start, end: piece.end, startsAt: piece.startsAt, endsAt: piece.endsAt,
         minutes: Math.max(0, piece.endsAt - piece.startsAt - fixedIn(piece.startsAt, piece.endsAt)),
       })),
-      cities: [...new Set(anchors.flatMap((place) => (place.place.cityAdcode ? [place.place.cityAdcode] : [])))],
+      cities: [...new Set([
+        ...(activityCity ? [activityCity] : []),
+        ...anchors.flatMap((place) => (place.place.cityAdcode ? [place.place.cityAdcode] : [])),
+      ])],
       anchors,
       ...(unsettled ? { unsettled } : {}),
       ...(early ? { early: `为赶上 ${clock(early.fixed.startsAt)} 的${early.fixed.name.slice(0, 30)}，这天提前出门。` } : {}),
@@ -293,6 +318,7 @@ function areaOnly(place: PlanningPlace): boolean {
 }
 
 export function lodgingSegments(input: OutingPlanInput, allocation?: Allocation): LodgingSegment[] {
+  const driveCity = firstDriveCity(input);
   let previous = input.start.place.place.cityAdcode;
   const nights = input.lodging.map((value, index) => {
     const day = index + 1;
@@ -302,7 +328,7 @@ export function lodgingSegments(input: OutingPlanInput, allocation?: Allocation)
     const stayed = input.stays?.find((item) => item.nights.includes(day))?.city;
     const city = value === "onBoard" ? undefined
       : value ? value.place.cityAdcode
-        : stayed ?? landed ?? mainCity(input, allocation, day) ?? previous;
+        : stayed ?? landed ?? (day === 1 ? driveCity : undefined) ?? mainCity(input, allocation, day) ?? previous;
     // 过夜车上的那晚之后，人在这趟车的到达城市。
     previous = value === "onBoard" ? rides.find((ride) => ride.arriveDay === "next")?.to.place.cityAdcode ?? previous : city ?? previous;
     return { night: day, value, city };

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDayPlanningProblem, type DayPlanningProblem } from "@tripquest/application/day-planning";
+import { createDayPlanningProblem, dayPlanningResultSchema, type DayPlanningProblem } from "@tripquest/application/day-planning";
 import type { PlanningRequirements } from "@tripquest/application/planning";
 import { PlanningFixtureProvider, planningFixtureEvidence, planningFixturePlaces } from "@tripquest/providers/planning-fixture";
 import type { MobilityProvider, RouteResult } from "@tripquest/providers";
@@ -53,6 +53,34 @@ describe("bounded day graph and tools", () => {
     expect(result).toMatchObject({ status: "completed", outcome: "draft", counts: { model: 3, semanticRepairs: 1, tries: 1 } });
     expect(contexts[1].feedback?.code).toBe("day_unknown_activity");
     expect(contexts[1].remaining.model).toBe(9);
+  });
+
+  it.each([
+    { parts: [[64, 36], [null, null], [0, 100]], cache: { cacheHitTokens: 64, cacheMissTokens: 136 } },
+    { parts: [[null, null], [null, null], [null, null]], cache: {} },
+  ])("keeps reported cache counts and omits unreported counts from day results", async ({ parts, cache }) => {
+    const replies = actions([
+      { action: "try_itinerary", orderedActivityIds: ["a99"] },
+      { action: "try_itinerary", orderedActivityIds: ["a1"] },
+      { action: "finish", attemptId: "attempt-1" },
+    ]);
+    let step = 0;
+    const result = await run(problem([visit(1)], []), {
+      model: {
+        ...replies,
+        async decide(context, options) {
+          const [cacheHitTokens, cacheMissTokens] = parts[step++];
+          return {
+            ...await replies.decide(context, options),
+            usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110, cacheHitTokens, cacheMissTokens },
+          };
+        },
+      },
+    });
+    expect(result).toMatchObject({ status: "completed", outcome: "draft" });
+    expect(dayPlanningResultSchema.parse(result).usage).toStrictEqual({
+      inputTokens: 300, outputTokens: 30, totalTokens: 330, ...cache,
+    });
   });
 
   it("never sends the model's hard omissions to the provider; after the third, code keeps the protected stops", async () => {

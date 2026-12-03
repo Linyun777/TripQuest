@@ -18,8 +18,9 @@ import {
 } from "@tripquest/db";
 import { verifyDraftReceipt } from "../../planning/new/draft-receipt";
 import { createConversationService } from "../conversation-service";
-import { adoptedDraft, createOutingSave } from "../outing-service";
+import { adoptedDraft, createOutingGeneration, createOutingSave } from "../outing-service";
 import { createPlanService } from "../plan-service";
+import { MemoryConversations } from "./memory-conversations";
 import { amap, ENV, NOW, outingCard, SECRET } from "./outing-fixtures";
 
 /**
@@ -65,6 +66,53 @@ describe("V3.2 a review suggestion becomes the right card change", () => {
     };
     const added = adoptedDraft(picked, { action: "add_interest", day: 1, text: "喝下午茶", when: "afternoon", reason })!;
     expect(added.draft.outing!.lodging).toEqual(picked.outing!.lodging);
+  });
+
+  it.each([["off", 1], ["dag", 2]] as const)("reports daily quota exhaustion clearly in %s mode", async (parallel, readyDays) => {
+    const store = new MemoryConversations();
+    const draft = card();
+    const created = await store.createConversation({ id: randomUUID(), title: "演示出游", now: new Date(NOW) });
+    await store.updateDraft({ conversationId: created.id, expectedFingerprint: fingerprint(created.draft), draft, now: new Date(NOW) });
+    let calls = 0;
+    const generate = createOutingGeneration({
+      now: () => NOW,
+      environment: () => ENV,
+      repository: () => store,
+      amap: () => amap as never,
+      runner: async () => ({
+        run: async (problem) => {
+          calls += 1;
+          return {
+            runId: problem.runId,
+            counts: { model: 0, searches: 0, tries: 0, routes: 0, semanticRepairs: 0 },
+            elapsedMs: 0,
+            usage: null,
+            status: "failed",
+            code: "live_budget",
+          };
+        },
+      }),
+      planOutcome: async () => {
+        throw new Error("should not build a plan when live_budget failed");
+      },
+    });
+    const emitted: { type: string; message?: { day?: number; status?: string; explanation?: string } }[] = [];
+    const previous = process.env.OUTING_PARALLEL;
+    const concurrency = process.env.OUTING_PARALLEL_CONCURRENCY;
+    vi.stubEnv("OUTING_PARALLEL", parallel);
+    vi.stubEnv("OUTING_PARALLEL_CONCURRENCY", "3");
+    try {
+      await generate(created.id, { fingerprint: fingerprint(draft) }, (event) => emitted.push(event as never), new AbortController().signal);
+    } finally {
+      vi.stubEnv("OUTING_PARALLEL", previous);
+      vi.stubEnv("OUTING_PARALLEL_CONCURRENCY", concurrency);
+    }
+    const days = emitted.filter((event) => event.type === "day");
+    expect(calls).toBe(readyDays);
+    expect(days.map((event) => [event.message?.day, event.message?.status, event.message?.explanation])).toEqual([
+      [1, "failed", "今天的规划或地点查询次数已用完，明天再来吧。"],
+      [2, "failed", "今天的规划或地点查询次数已用完，明天再来吧。"],
+    ]);
   });
 });
 

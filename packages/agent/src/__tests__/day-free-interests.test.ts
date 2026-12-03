@@ -110,6 +110,52 @@ describe("V2.1 free-interest planning", () => {
     expect(JSON.stringify(plain.seen[1])).toContain("熊猫旅行社");
   });
 
+  it("drops hotels, parking entrances, visitor centers and toilets as sights, and drops parking/toilets on normal searches unless asked", async () => {
+    const provider = new PlanningFixtureProvider(now);
+    const original = provider.searchPlaces.bind(provider);
+    const search = vi.spyOn(provider, "searchPlaces").mockImplementation(async (request, options) => {
+      const reply = await original({ ...request, query: "博物馆" }, options);
+      if (reply.status !== "ok" || !reply.data.items.length) return reply;
+      const first = reply.data.items[0]!;
+      const item = (id: string, name: string, code: string) => ({ ...first, ref: { ...first.ref, externalId: id }, name, categoryCode: code });
+      const items = request.scope.kind === "city"
+        ? [item("REAL-SIGHT", "演示古街景区", "110200"), item("HOTEL-1", "桔子水晶酒店", "100100")]
+        : [
+          item("HOTEL-1", "桔子水晶酒店", "100100"),
+          item("PARK-1", "演示古街地下停车场(出入口)", "150900"),
+          item("TOILET-1", "景区公共厕所", "200300"),
+          item("VC-1", "演示古街游客中心", "110000"),
+          item("TICKET-1", "演示古街售票处", "110000"),
+        ];
+      return { ...reply, data: { ...reply.data, items } };
+    });
+    const sight = scripted([
+      () => ({ action: "search_places", interestId: "i1", query: "古街", anchorPlaceId: "p1", kind: "city_spot" }),
+      () => ({ action: "stop", reason: "constraints_not_met" }),
+    ]);
+    await run(sight.model, provider);
+    expect(search.mock.calls.map(([request]) => request.scope.kind)).toEqual(["nearby", "city"]);
+    expect(JSON.stringify(sight.seen[1])).toContain("演示古街景区");
+    expect(JSON.stringify(sight.seen[1])).not.toMatch(/桔子水晶酒店|地下停车场|公共厕所|游客中心|售票处/);
+
+    search.mockClear();
+    const normal = scripted([
+      () => ({ action: "search_places", interestId: "i1", query: "古街逛逛", anchorPlaceId: "p1" }),
+      () => ({ action: "stop", reason: "constraints_not_met" }),
+    ]);
+    await run(normal.model, provider);
+    expect(JSON.stringify(normal.seen[1])).not.toMatch(/地下停车场|公共厕所/);
+    expect(JSON.stringify(normal.seen[1])).toContain("演示古街游客中心");
+
+    search.mockClear();
+    const parkingAsked = scripted([
+      () => ({ action: "search_places", interestId: "i1", query: "停车场", anchorPlaceId: "p1" }),
+      () => ({ action: "stop", reason: "constraints_not_met" }),
+    ]);
+    await run(parkingAsked.model, provider);
+    expect(JSON.stringify(parkingAsked.seen[1])).toContain("演示古街地下停车场(出入口)");
+  });
+
   it("searches with the planner's own words, keeps its stay estimate and shows its reasons", async () => {
     const provider = new PlanningFixtureProvider(now);
     const search = vi.spyOn(provider, "searchPlaces");

@@ -1,53 +1,53 @@
 @import "tailwindcss";
 
 /*
- * TripQuest Morandi × Translucent Glass design system:
- * - Daily mode: Morandi Mist Slate-Teal (#547478) + oatmeal linen canvas (#eeece8) + almond gold (#c28d6b)
- * - Outing mode: Morandi Dusty Terracotta-Rose (#9b6356) + warm rose-ash canvas (#efeae6) + wheat gold (#bc9654)
- * - Multi-layer translucent frosted glass surfaces with crisp specular top edges.
+ * TripQuest Altitude Sky × Translucent Glass design system:
+ * - Daily mode (Sunrise · 0 m): #FEE2CE → #FDD2C7 → #FCA3A4 → #E78DA5 + midnight navy ink (#161E31) + coral rose accent (#C95B6F)
+ * - Outing mode (Cloud Line · 2 km): #B7E3FB → #ABE0FD → #B7CAFA → #E4C3EA + midnight navy ink (#131C31) + altitude periwinkle accent (#3F6ED8)
+ * - Multi-layer translucent frosted glass surfaces with crisp specular top edges over live sky gradients.
  */
 @theme {
   --font-sans: "PingFang SC", "SF Pro Text", "HarmonyOS Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --font-heading: "PingFang SC", "SF Pro Display", "HarmonyOS Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
 
-  --color-paper: #eeece8;
-  --color-surface: #faf9f7;
-  --color-sunken: #e5e2dc;
-  --color-line: #dcd8d0;
-  --color-line-strong: #c6c0b6;
+  --color-paper: #fff2ea;
+  --color-surface: #fffbf8;
+  --color-sunken: #fbe6dc;
+  --color-line: #f0cec7;
+  --color-line-strong: #deb2ac;
 
-  --color-ink: #262b2d;
-  --color-ink-soft: #596265;
-  --color-ink-faint: #8b9396;
+  --color-ink: #161e31;
+  --color-ink-soft: #4a4d61;
+  --color-ink-faint: #7b7788;
 
-  /* Morandi Slate-Teal (Daily primary) */
-  --color-lake-50: #e8eff0;
-  --color-lake-100: #d4e1e3;
-  --color-lake-200: #b4c9cc;
-  --color-lake-500: #6b8c90;
-  --color-lake-600: #547478;
-  --color-lake-700: #425d61;
-  --color-lake-900: #273a3d;
+  /* Sunrise Coral-Rose (Daily primary) */
+  --color-lake-50: #fff0ec;
+  --color-lake-100: #fde0d8;
+  --color-lake-200: #f9bdb5;
+  --color-lake-500: #e17583;
+  --color-lake-600: #c95b6f;
+  --color-lake-700: #a64458;
+  --color-lake-900: #5b2332;
 
-  /* Morandi Almond Ochre (Warm accent) */
-  --color-sun-50: #f5ece5;
-  --color-sun-100: #e9d7c9;
-  --color-sun-500: #c28d6b;
-  --color-sun-700: #8e5f42;
+  /* Sunrise Apricot Gold (Warm accent) */
+  --color-sun-50: #fff4e8;
+  --color-sun-100: #fee2ce;
+  --color-sun-500: #e8925a;
+  --color-sun-700: #a55828;
 
-  /* Morandi Mist Blue (Weather / transit) */
-  --color-rain-50: #eaeff5;
-  --color-rain-500: #6782a3;
+  /* Clear Sky Blue (Weather / transit) */
+  --color-rain-50: #eaf4fe;
+  --color-rain-500: #5b88b8;
 
-  /* Morandi Brick Clay (Error / alert) */
-  --color-danger-50: #f6eae8;
-  --color-danger-600: #a9534b;
+  /* Crimson Rose (Error / alert) */
+  --color-danger-50: #fdeceb;
+  --color-danger-600: #c4434a;
 
   --radius-card: 1.375rem;
   --radius-field: 0.9375rem;
 
-  --shadow-card: 0 1px 2px rgb(38 43 45 / 0.04), 0 10px 28px -16px rgb(38 43 45 / 0.14);
-  --shadow-float: 0 2px 8px rgb(38 43 45 / 0.05), 0 22px 48px -20px rgb(38 43 45 / 0.22);
+  --shadow-card: 0 1px 2px rgb(22 30 49 / 0.05), 0 12px 30px -16px rgb(22 30 49 / 0.16);
+  --shadow-float: 0 2px 10px rgb(22 30 49 / 0.06), 0 24px 52px -20px rgb(22 30 49 / 0.24);
 
   /* Emil Kowalski / Apple fluid easing curves */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -58,6 +58,7 @@
 
 :root {
   color-scheme: light;
+  --sky-gradient: linear-gradient(180deg, #fee2ce 0%, #fdd2c7 33%, #fca3a4 67%, #e78da5 100%);
 }
 
 /* Mobile-native platform baseline */
@@ -67,7 +68,7 @@ html {
   overscroll-behavior: none;
 }
 
-/* Browser surfaces carry the Morandi palette */
+/* Browser surfaces carry the Sunrise / Cloud Line palette */
 ::selection {
   background: var(--color-lake-100);
   color: var(--color-ink);
@@ -100,51 +101,49 @@ a,
 }
 
 /*
- * 出游主题（Morandi Dusty Rose & Clay）：
- * 烟熏蔷薇陶色 + 柔暖燕麦米灰 + 浅麦金，温柔高级的度假氛围。
+ * 出游主题（Cloud Line · 2 km）：
+ * #B7E3FB → #ABE0FD → #B7CAFA → #E4C3EA，澄澈高空晴蓝渐变淡紫云海，配深海蓝墨色与高空蔚蓝主色。
  */
 [data-mode="outing"],
 body:has([data-mode="outing"]) {
-  --color-paper: #efeae6;
-  --color-surface: #fbf9f7;
-  --color-sunken: #e6dfda;
-  --color-line: #ddd4cd;
-  --color-line-strong: #c8bcb3;
+  --sky-gradient: linear-gradient(180deg, #b7e3fb 0%, #abe0fd 33%, #b7cafa 67%, #e4c3ea 100%);
 
-  --color-ink: #2e2726;
-  --color-ink-soft: #685c5a;
-  --color-ink-faint: #988b88;
+  --color-paper: #e5f4fe;
+  --color-surface: #f8fbff;
+  --color-sunken: #dceefd;
+  --color-line: #c2d9f4;
+  --color-line-strong: #9fc0e8;
 
-  --color-lake-50: #f3e8e5;
-  --color-lake-100: #e8d4ce;
-  --color-lake-200: #d6b6ac;
-  --color-lake-500: #b57c6e;
-  --color-lake-600: #9b6356;
-  --color-lake-700: #7e4d42;
-  --color-lake-900: #4c2d27;
+  --color-ink: #131c31;
+  --color-ink-soft: #42516b;
+  --color-ink-faint: #6f7e99;
 
-  --color-sun-50: #f6efe1;
-  --color-sun-100: #eadbc0;
-  --color-sun-500: #bc9654;
-  --color-sun-700: #876832;
-}
+  --color-lake-50: #edf6ff;
+  --color-lake-100: #d6ecfe;
+  --color-lake-200: #b1d6fc;
+  --color-lake-500: #5b8def;
+  --color-lake-600: #3f6ed8;
+  --color-lake-700: #2e54b3;
+  --color-lake-900: #1d326d;
 
-body:has([data-mode="outing"]) {
-  background: #efeae6;
+  --color-sun-50: #f6eefa;
+  --color-sun-100: #e8d4f1;
+  --color-sun-500: #a874c9;
+  --color-sun-700: #734494;
 }
 
 body {
   margin: 0;
-  background: var(--color-paper);
+  min-height: 100dvh;
+  background-color: #fee2ce;
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  transition: background-color 420ms var(--ease-out), color 260ms ease;
 }
 
 [data-mode] {
-  transition: background-color 420ms var(--ease-out), color 260ms ease;
+  transition: color 240ms ease;
 }
 
 h1,
@@ -155,21 +154,20 @@ h3 {
 }
 
 /*
- * Apple-inspired translucent Morandi glass materials:
- * balanced translucency + 14–16px optical blur (keeps blurred silhouettes of underlying text legible)
- * + high saturation + luminous specular edge + subtle frosted grain.
+ * Translucent glass materials tuned for luminous multi-stop sky gradients:
+ * high clarity + soft specular top edge + subtle frosted grain so cards stay crisp and airy.
  */
 @layer components {
   .glass-bar {
     position: relative;
     isolation: isolate;
-    background: color-mix(in srgb, var(--color-surface) 46%, transparent);
-    backdrop-filter: blur(8px) saturate(175%);
-    border-bottom: 1px solid rgb(255 255 255 / 0.65);
+    background: rgb(255 255 255 / 0.56);
+    backdrop-filter: blur(14px) saturate(175%);
+    border-bottom: 1px solid rgb(255 255 255 / 0.72);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.8),
-      0 1px 0 rgb(38 43 45 / 0.05),
-      0 10px 28px -18px rgb(38 43 45 / 0.16);
+      inset 0 1px 0 rgb(255 255 255 / 0.85),
+      0 1px 0 rgb(22 30 49 / 0.05),
+      0 10px 28px -18px rgb(22 30 49 / 0.16);
   }
 
   .glass-bar::before {
@@ -178,43 +176,43 @@ h3 {
     position: absolute;
     inset: 0;
     z-index: -1;
-    opacity: 0.03;
+    opacity: 0.028;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
   .glass-dock {
-    background: color-mix(in srgb, var(--color-surface) 54%, transparent);
-    backdrop-filter: blur(12px) saturate(180%);
-    border: 1px solid rgb(255 255 255 / 0.78);
+    background: rgb(255 255 255 / 0.68);
+    backdrop-filter: blur(18px) saturate(185%);
+    border: 1px solid rgb(255 255 255 / 0.84);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.92),
-      0 2px 8px rgb(38 43 45 / 0.06),
-      0 16px 36px -14px rgb(38 43 45 / 0.22);
+      inset 0 1px 0 rgb(255 255 255 / 0.94),
+      0 2px 10px rgb(22 30 49 / 0.07),
+      0 16px 38px -14px rgb(22 30 49 / 0.22);
   }
 
   .glass-card {
-    background: rgb(255 255 255 / 0.66);
-    backdrop-filter: blur(20px) saturate(155%);
-    border: 1px solid rgb(255 255 255 / 0.76);
+    background: rgb(255 255 255 / 0.72);
+    backdrop-filter: blur(22px) saturate(165%);
+    border: 1px solid rgb(255 255 255 / 0.82);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.88),
-      0 1px 2px rgb(38 43 45 / 0.04),
-      0 16px 40px -20px rgb(38 43 45 / 0.16);
+      inset 0 1px 0 rgb(255 255 255 / 0.92),
+      0 1px 2px rgb(22 30 49 / 0.04),
+      0 16px 40px -20px rgb(22 30 49 / 0.16);
   }
 
   .glass-pill {
-    background: rgb(255 255 255 / 0.56);
-    backdrop-filter: blur(14px) saturate(150%);
-    border: 1px solid rgb(255 255 255 / 0.72);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 2px 8px -4px rgb(38 43 45 / 0.08);
+    background: rgb(255 255 255 / 0.62);
+    backdrop-filter: blur(14px) saturate(160%);
+    border: 1px solid rgb(255 255 255 / 0.78);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.86), 0 2px 10px -4px rgb(22 30 49 / 0.09);
   }
 }
 
 .morandi-cta {
   background: linear-gradient(180deg, var(--color-lake-500) 0%, var(--color-lake-600) 100%);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.24),
-    0 8px 20px -10px color-mix(in srgb, var(--color-lake-700) 65%, transparent);
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    0 10px 22px -10px color-mix(in srgb, var(--color-lake-700) 65%, transparent);
 }
 
 .morandi-cta:hover:not(:disabled) {
@@ -239,7 +237,7 @@ h3 {
   min-height: 48px;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-field);
-  background: rgb(255 255 255 / 0.76);
+  background: rgb(255 255 255 / 0.82);
   padding: 0 16px;
   color: var(--color-ink);
   font-size: 16px;
@@ -283,10 +281,20 @@ h3 {
   animation: skeleton-sweep 1.8s linear infinite;
 }
 
-/* Gentle breathing drift for Morandi watercolor backdrop (GPU transform-only, paused under reduced-motion). */
+/* Gentle breathing drift for sky atmosphere backdrop (GPU transform-only, paused under reduced-motion). */
 @keyframes morandi-float {
   0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
   50% { transform: translate3d(14px, -10px, 0) scale(1.04); }
+}
+
+@keyframes sky-pulse {
+  0%, 100% { opacity: 0.78; transform: translate3d(0, 0, 0) scale(1); }
+  50% { opacity: 0.96; transform: translate3d(0, -6px, 0) scale(1.04); }
+}
+
+@keyframes sky-glide {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(18px, -8px, 0); }
 }
 
 .morandi-drift {
@@ -296,6 +304,87 @@ h3 {
 
 .morandi-drift-alt {
   animation: morandi-float 20s ease-in-out infinite reverse;
+  will-change: transform;
+}
+
+.sky-pulse {
+  animation: sky-pulse 12s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.sky-glide {
+  animation: sky-glide 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* 跨页导航方向性入场与弹性滑块动画（原生合成层执行，避免路由切换首帧被吞） */
+@keyframes page-enter-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(52px, 0, 0) scale(0.985);
+    filter: blur(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes page-enter-left {
+  0% {
+    opacity: 0;
+    transform: translate3d(-52px, 0, 0) scale(0.985);
+    filter: blur(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes page-enter-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes nav-pill-slide {
+  0% {
+    transform: translate3d(var(--pill-from, 0%), 0, 0) scaleX(0.92);
+  }
+  45% {
+    transform: translate3d(calc((var(--pill-from, 0%) + var(--pill-to, 0%)) / 2), 0, 0) scaleX(1.14);
+  }
+  100% {
+    transform: translate3d(var(--pill-to, 0%), 0, 0) scaleX(1);
+  }
+}
+
+.page-enter-right {
+  animation: page-enter-right 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.page-enter-left {
+  animation: page-enter-left 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.page-enter-up {
+  animation: page-enter-up 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.nav-pill-glide {
+  transform: translate3d(var(--pill-to, 0%), 0, 0);
+  animation: nav-pill-slide 420ms cubic-bezier(0.34, 1.38, 0.64, 1) both;
   will-change: transform;
 }
 
@@ -355,7 +444,9 @@ h3 {
     animation-iteration-count: 1 !important;
   }
   .morandi-drift,
-  .morandi-drift-alt {
+  .morandi-drift-alt,
+  .sky-pulse,
+  .sky-glide {
     animation: none;
   }
   .shimmer-text {

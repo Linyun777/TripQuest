@@ -1508,6 +1508,8 @@ function outingMissing(draft: RequirementsDraft, outing: OutingDraft): string[] 
     ...outing.lodging.map((item) => item.place), ...draft.visits.map((visit) => visit.place),
     ...outing.transports.flatMap((item) => [item.from, item.to]),
   ].flatMap((value) => (value?.status === "bound" && value.city ? [value.city] : [])));
+  if (draft.city?.source === "said") cities.add(draft.city.adcode);
+  for (const interest of draft.interests) if (interest.city) cities.add(interest.city.adcode);
   const ways = draft.travel?.allowed ?? [];
   if (cities.size > 1 && !outing.transports.length && !ways.includes("driving") && !ways.includes("taxi")) {
     missing.push("城市之间怎么去（高铁、飞机或开车）");

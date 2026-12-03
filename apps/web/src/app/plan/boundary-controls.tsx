@@ -18,14 +18,14 @@ const cityOf = (place: CardPlace | undefined, fallback: string) => place?.status
 const dateAfter = (date: string, offset: number) =>
   new Date(Date.parse(date + "T00:00:00Z") + offset * 86400000).toISOString().slice(0, 10);
 
-function PlaceField({ label, value, city, cityLabel, multipleCities, onChange }: {
-  label: string; value: Field; city: string; cityLabel: string; multipleCities: boolean; onChange: (item: Field) => void;
+function PlaceField({ label, value, city, cityLabel, multipleCities, allowLocation = true, onChange }: {
+  label: string; value: Field; city: string; cityLabel: string; multipleCities: boolean; allowLocation?: boolean; onChange: (item: Field) => void;
 }) {
   const [open, setOpen] = useState(false);
   return <div>
     <button type="button" className={input} onClick={() => setOpen(true)}>{label} · {value.name || "地图选点"}</button>
     <Sheet open={open} onOpenChange={setOpen} title={label} desktopSide>
-      {open && <BoundaryPicker initialCity={value.pick?.cityCode ?? city} initialLabel={/^\d{6}$/.test(cityLabel) ? "选择城市" : cityLabel} multipleCities={multipleCities} onConfirm={(pick) => {
+      {open && <BoundaryPicker initialCity={value.pick?.cityCode ?? city} initialLabel={/^\d{6}$/.test(cityLabel) ? "选择城市" : cityLabel} multipleCities={multipleCities} allowLocation={allowLocation} onConfirm={(pick) => {
         onChange({ name: pick.name, pick }); setOpen(false);
       }} />}
     </Sheet>
@@ -48,6 +48,8 @@ function DateEditor({ card, date, onEdit }: { card: RequirementsCardView; date: 
   const to = override?.endsAt ?? (last ? outing?.endAt : null) ?? outing?.dailyWindow.endsAt ?? card.endsAt ?? card.window?.endsAt ?? "";
   const [startsAt, setStarts] = useState(from);
   const [endsAt, setEnds] = useState(to);
+  const [tripStart, setTripStart] = useState(outing?.startAt ?? "");
+  const hasOutboundRide = !date && outing?.transports.some((ride) => ride.day === 1);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const common = { cityLabel: card.city, city: card.cityCode ?? card.city, multipleCities: !!outing };
@@ -66,7 +68,10 @@ function DateEditor({ card, date, onEdit }: { card: RequirementsCardView; date: 
         ...(policy !== (override?.endPolicy ?? (endName ? card.endPolicy ?? "must" : "last")) || places.end ? { endPolicy: policy } : {}),
       } };
     } else if (outing) {
-      patch = { ...places, endPolicy: policy, dailyWindow: { startsAt, endsAt } };
+      patch = {
+        ...places, endPolicy: policy, dailyWindow: { startsAt, endsAt },
+        ...(hasOutboundRide && tripStart !== (outing.startAt ?? "") ? { startAt: tripStart || null } : {}),
+      };
     } else patch = { ...places, endPolicy: policy, ...(startsAt ? { startsAt } : {}), ...(endsAt ? { endsAt } : {}) };
     setBusy(true);
     try { setMessage((await onEdit(patch, tokens)) ?? "已保存"); }
@@ -74,6 +79,13 @@ function DateEditor({ card, date, onEdit }: { card: RequirementsCardView; date: 
   }
   return <div className="space-y-3 pt-2">
     <PlaceField label="出发地点" value={start} onChange={setStart} {...common} city={cityOf(override?.start?.status === "bound" ? override.start : day > 0 ? previousRide?.to ?? outing?.lodging[day - 1]?.place : card.start, common.city)} />
+    {hasOutboundRide && (
+      <label className="block space-y-1">
+        <span>首日出门时间</span>
+        <input type="time" className={input} value={tripStart} onChange={(e) => setTripStart(e.target.value)} />
+        <span className="block text-xs text-ink-soft">留空时按车次和去车站的路程计算。</span>
+      </label>
+    )}
     <label>结束方式<select className={input} value={policy} onChange={(e) => setPolicy(e.target.value as End)}>
       <option value="last">在最后一站结束</option><option value="prefer">尽量到达指定地点</option><option value="must">必须按时到达</option>
     </select></label>
@@ -119,8 +131,8 @@ function RideEditor({ card, ride, onEdit }: { card: RequirementsCardView; ride?:
     <select aria-label="交通方式" className={input} value={mode} onChange={(e) => setMode(e.target.value as Ride["mode"])}>
       <option value="train">火车／高铁</option><option value="flight">航班</option><option value="other">其他交通</option>
     </select>
-    <PlaceField label="出发站" {...fields} city={cityOf(ride?.from, fields.city)} value={from} onChange={setFrom} />
-    <PlaceField label="到达站" {...fields} city={cityOf(ride?.to, fields.city)} value={to} onChange={setTo} />
+    <PlaceField label="出发站" allowLocation={false} {...fields} city={cityOf(ride?.from, fields.city)} value={from} onChange={setFrom} />
+    <PlaceField label="到达站" allowLocation={false} {...fields} city={cityOf(ride?.to, fields.city)} value={to} onChange={setTo} />
     <label>发车日期<input type="date" className={input} min={range.from} max={range.to} value={date} onChange={(e) => setDate(e.target.value)} /></label>
     <div className={group}>
       <label>发车时间<input type="time" className={input} value={depart} onChange={(e) => setDepart(e.target.value)} /></label>
@@ -130,6 +142,11 @@ function RideEditor({ card, ride, onEdit }: { card: RequirementsCardView; ride?:
       <option value="0">当天 {date}</option><option value="1">次日 {date && dateAfter(date, 1)}</option>
     </select></label>
     <Button size="sm" disabled={busy} onClick={() => void save()}>{next ? "保存这趟夜车" : "保存车次"}</Button>
+    {ride && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={async () => {
+      setBusy(true);
+      try { setMessage(await onEdit({ removeTransports: [ride.id] }, []) ?? "已移除"); }
+      finally { setBusy(false); }
+    }}>移除这趟交通</Button>}
     <p role="status">{message}</p>
   </div>;
 }

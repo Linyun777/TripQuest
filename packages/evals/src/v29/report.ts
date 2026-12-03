@@ -4,6 +4,7 @@ import type { ConversationRow } from "./conversation-run";
 
 /** 对话模型的提示缓存命中率（DeepSeek 返回的命中 / 命中 + 未命中输入 tokens）。 */
 function cacheRate(rows: readonly ConversationRow[]): string {
+  if (rows.some((row) => !row.cache)) return "";
   const hit = rows.reduce((sum, row) => sum + (row.cache?.hit ?? 0), 0);
   const miss = rows.reduce((sum, row) => sum + (row.cache?.miss ?? 0), 0);
   return hit + miss > 0 ? `提示缓存命中率 ${Math.round((hit / (hit + miss)) * 100)}%；` : "";
@@ -56,8 +57,8 @@ export function renderV29(report: { readonly route?: readonly RouteRow[]; readon
       );
     }
   }
-  const titles = { talk: "闲聊与建议", pref: "长期偏好", long: "长对话", fix: "提示词检查修正（V2.9.1）", e2e: "端到端分流（V2.9.3）", city: "城市理解（V2.10）", kbcity: "资料库按城市过滤（V2.10）", daily: "日常只做单城市（V2.11）", stay: "停留来源（V2.11）", outing: "出游需求理解（V2.11）", split: "对话拆分（V3.4）" } as const;
-  for (const suite of ["talk", "pref", "long", "fix", "e2e", "city", "kbcity", "daily", "stay", "outing", "split"] as const) {
+  const titles = { cache: "上下文缓存多轮验收", talk: "闲聊与建议", pref: "长期偏好", long: "长对话", fix: "提示词检查修正（V2.9.1）", e2e: "端到端分流（V2.9.3）", city: "城市理解（V2.10）", kbcity: "资料库按城市过滤（V2.10）", daily: "日常只做单城市（V2.11）", stay: "停留来源（V2.11）", outing: "出游需求理解（V2.11）", split: "对话拆分（V3.4）" } as const;
+  for (const suite of ["talk", "pref", "long", "fix", "e2e", "city", "kbcity", "daily", "stay", "outing", "split", "cache"] as const) {
     const rows = (report.conversations ?? []).filter((row) => row.suite === suite);
     if (!rows.length) continue;
     const ids = [...new Set(rows.map((row) => row.caseId))];

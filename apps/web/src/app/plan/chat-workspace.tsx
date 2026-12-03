@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { BrandMark } from "../_ui/brand";
 import { Sheet } from "../_ui/sheet";
+import { SkyBackdrop } from "../_ui/sky-backdrop";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../_ui/tabs";
 import type { PlanningMapConfig } from "../journeys/map-config";
 import { PlanTimeline } from "./plan-card";
@@ -89,8 +90,9 @@ export function ChatWorkspace({
     </Tabs>
   ) : planPanel;
   return (
-    <div data-mode={mode} className="flex h-dvh flex-col bg-paper">
-      <header className="glass-bar flex h-14 shrink-0 items-center gap-2 px-3 sm:px-5">
+    <div data-mode={mode} className="relative flex h-dvh flex-col">
+      <SkyBackdrop mode={mode} subtle />
+      <header className="glass-bar relative z-10 flex h-14 shrink-0 items-center gap-2 px-3 sm:px-5">
         <Link
           href="/"
           aria-label="返回首页"
@@ -114,17 +116,17 @@ export function ChatWorkspace({
         )}
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="relative z-10 flex min-h-0 flex-1">
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6">{conversation}</div>
           </div>
-          <div className="shrink-0 bg-gradient-to-t from-paper via-paper to-paper/0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 sm:px-6">
+          <div className="shrink-0 bg-gradient-to-t from-white/40 via-white/18 to-transparent px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 sm:px-6">
             <div className="mx-auto w-full max-w-2xl">{composer}</div>
           </div>
         </main>
 
-        <aside className="hidden w-[420px] shrink-0 overflow-y-auto border-l border-line bg-surface/50 p-5 lg:block xl:w-[480px]">
+        <aside className="hidden w-[420px] shrink-0 overflow-y-auto border-l border-white/60 bg-white/42 p-5 backdrop-blur-md lg:block xl:w-[480px]">
           {panel}
         </aside>
       </div>

@@ -42,6 +42,18 @@ import {
 import { JUDGE_CALLS, REPAIR_LIMITS, runRepair, trySuggestions, type RepairOutcome, type RepairPlan } from "./outing-repair";
 import { assessmentView, judgeMaterial, judgeOuting, judgeProblems, recheckProblem, type Assessment, type AssessmentView, type JudgeRequest } from "./outing-judge";
 import { currentRun } from "./runs";
+import { selectReadyWave, type OutingParallelMode } from "./outing-wave";
+
+export type { OutingParallelMode } from "./outing-wave";
+
+export function outingParallel(environment: Readonly<Record<string, string | undefined>> = process.env): OutingParallelMode {
+  return environment.OUTING_PARALLEL === "dag" ? "dag" : "off";
+}
+
+export function outingParallelConcurrency(environment: Readonly<Record<string, string | undefined>> = process.env): number {
+  const value = Number(environment.OUTING_PARALLEL_CONCURRENCY);
+  return Number.isInteger(value) && value >= 1 ? Math.min(4, value) : 3;
+}
 
 /**
  * V3.1 出游总控（stages/V3.1.md §3）：一张 StateGraph，三个入口（分配、生成、改动），共用逐天规划的节点。
@@ -106,6 +118,14 @@ function askJudge(judge: JudgeRequest, input: Parameters<typeof judgeOuting>[1],
 const REVIEW_ROUNDS = 2;
 
 type Phase = "allocate" | "generate" | "change";
+type BudgetStop = "budget_exhausted" | "live_budget";
+type OutingStop = "cancelled" | BudgetStop;
+
+interface WaveDay {
+  readonly day: GeneratedDay;
+  readonly skipped?: BudgetStop;
+}
+
 export interface OutingDayRecord {
   readonly day: number;
   readonly status: GeneratedDay["result"]["status"] | "skipped";
@@ -116,6 +136,7 @@ const OutingState = Annotation.Root({
   phase: Annotation<Phase>(),
   /** 还要排的天（按日期先后）。 */
   pending: Annotation<number[]>(),
+  wave: Annotation<number[]>(),
   current: Annotation<number | null>(),
   days: Annotation<OutingDayRecord[]>(),
   /** 前几天按兴趣新找到的地点（高德编号），后面的天不再用。 */
@@ -135,7 +156,7 @@ const OutingState = Annotation.Root({
   triedNotes: Annotation<Record<string, string>>(),
   assessment: Annotation<AssessmentView | null>(),
   reviewed: Annotation<boolean>(),
-  stop: Annotation<"cancelled" | "budget_exhausted" | null>(),
+  stop: Annotation<OutingStop | null>(),
   status: Annotation<"running" | "needs_user" | "completed" | "refused">(),
 });
 type State = typeof OutingState.State;
@@ -161,7 +182,10 @@ interface Context {
   /** 每天最新的结果（审查重排会替换那天）；previous 是这一轮重排前的版本（退回用）。 */
   readonly byDay: Map<number, GeneratedDay>;
   previous?: Map<number, GeneratedDay>;
-  latest?: GeneratedDay;
+  waveResults?: readonly WaveDay[];
+  waveStop?: BudgetStop;
+  readonly parallel: OutingParallelMode;
+  readonly concurrency: number;
   /** V3.3：这次生成定的住处（收尾时给候选）。 */
   lodging?: readonly LodgingChoice[];
   /** 审查开着时，每天的结果等审查完再交给页面（用户只看到审查后的版本）。 */
@@ -176,21 +200,32 @@ const generatedOf = (context: Context) => [...context.byDay.values()].sort((a, b
 const mark = (node: string, summary: Record<string, unknown> = {}) =>
   currentRun()?.step(node === "plan_day" ? "handoff" : "check", `outing:${node}`, summary);
 
-/** 预算用完后没排的天：照实说没做完，可以重排这一天（不是“排不开”）。 */
-function skipped(frame: GeneratedDay["frame"]): GeneratedDay {
+/** 预算或当日额度用完后没排的天：照实说没做完（不是“排不开”）。 */
+function skipped(
+  frame: GeneratedDay["frame"],
+  code: BudgetStop,
+): GeneratedDay {
   return {
     day: frame.day,
     date: frame.date,
     frame,
-    result: { status: "failed", segment: -1, code: "budget_exhausted" },
+    result: { status: "failed", segment: -1, code },
     snapshots: new Map(),
     discovered: [],
   };
 }
 
+function dayReason(day: GeneratedDay): string | undefined {
+  if (day.result.status === "failed") return day.result.code;
+  return day.result.status === "no_plan" ? day.result.reason : undefined;
+}
+
 function build(context: Context) {
   const plan = () => context.plan!;
-  const frameOf = (day: number) => outingFrames(plan().input).find((frame) => frame.day === day)!;
+  // 第一次取框架在住处落定或改动解析完成后，审查重排只替换分配。
+  let fixedFrames: ReturnType<typeof outingFrames> | undefined;
+  const frames = () => fixedFrames ??= outingFrames(plan().input);
+  const frameOf = (day: number) => frames().find((frame) => frame.day === day)!;
   const emit = async (day: GeneratedDay) => {
     if (!context.reviewing) await plan().options.onDay?.(day);
   };
@@ -208,6 +243,53 @@ function build(context: Context) {
     mark("review", { round: state.round, unfinished: state.trial.fixes.length });
     return state.trial.allocation;
   };
+
+  async function planWave(state: State): Promise<readonly WaveDay[]> {
+    const { input, dependencies, options } = plan();
+    const allocation = state.allocation!;
+    if (state.wave.length === 1) {
+      const day = state.wave[0]!;
+      mark("plan_day", { day, excluded: state.exclude.length });
+      return [{
+        day: await planOutingDay(input, allocation, frameOf(day), state.exclude, dependencies, {
+          ...options, retryWithoutPreferences: true,
+        }),
+      }];
+    }
+
+    mark("plan_day", { days: state.wave, parallel: true, excluded: state.exclude.length });
+    const controller = new AbortController();
+    const signal = AbortSignal.any([context.signal, controller.signal]);
+    // 周边查询可越过行政边界。只有同时有两天查兴趣时，才把各段的兴趣搜索限在其所在城市。
+    const cityScopedInterests = allocation.days.filter((entry) => state.wave.includes(entry.day) && entry.interests.length).length > 1;
+    const tasks = state.wave.map(async (number): Promise<WaveDay> => {
+      const frame = frameOf(number);
+      const day = await planOutingDay(input, allocation, frame, state.exclude, dependencies, {
+        ...options, signal, retryWithoutPreferences: true, cityScopedInterests, stopOnBudget: true,
+      });
+      const code = day.result.status === "failed" ? day.result.code : undefined;
+      if (context.waveStop && !context.signal.aborted && (code === "cancelled" || code === "timeout")) {
+        return { day: skipped(frame, context.waveStop), skipped: context.waveStop };
+      }
+      if (!signal.aborted) {
+        const stop = code === "live_budget" ? code
+          : code === "budget_exhausted" || currentRun()?.root.exhausted ? "budget_exhausted"
+          : undefined;
+        if (stop) {
+          context.waveStop = stop;
+          controller.abort();
+        }
+      }
+      return { day };
+    });
+    try {
+      return await Promise.all(tasks);
+    } catch (error) {
+      controller.abort();
+      await Promise.allSettled(tasks);
+      throw error;
+    }
+  }
 
   /**
    * V4.0 审查-修复（§3.4）：代码找到问题才开始；子运行里 Agent 自己试排、留下、建议，结束后把留下的那几天、分配和
@@ -389,46 +471,70 @@ function build(context: Context) {
       mark("resolve_change", { affected: [...affected] });
       return { pending: frames.map((frame) => frame.day), exclude: [...dependencies.exclude(affected)], allocation };
     })
-    // 停止由代码决定：取消、超时就停（已排好的天保留）；共用预算用完就停，剩下的天照实说没做完。
+    // 停止由代码决定：取消、超时就停（已排好的天保留）；共用预算或当日调用额度用完就停，剩下的天不再白调。
     .addNode("next_day", async (state: State) => {
-      const stop = context.signal.aborted ? "cancelled" as const : currentRun()?.root.exhausted ? "budget_exhausted" as const : null;
-      if (stop === "budget_exhausted" && state.pending.length) {
-        const rest = state.pending.map((day) => skipped(frameOf(day)));
-        for (const day of rest) {
-          context.byDay.set(day.day, day);
+      const quotaHit = state.days.some((day) => day.status === "failed" && day.reason === "live_budget");
+      const stop: OutingStop | null = context.signal.aborted
+        ? "cancelled"
+        : context.waveStop ?? (currentRun()?.root.exhausted ? "budget_exhausted" : quotaHit ? "live_budget" : null);
+      if ((stop === "budget_exhausted" || stop === "live_budget") && state.pending.length) {
+        const rest: OutingDayRecord[] = [];
+        for (const number of state.pending) {
+          if (context.signal.aborted) break;
+          const day = skipped(frameOf(number), stop);
+          context.byDay.set(number, day);
           await emit(day);
+          rest.push({ day: number, status: "skipped", reason: stop });
         }
-        mark("next_day", { stop, skipped: state.pending });
+        const stopped = context.signal.aborted ? "cancelled" : stop;
+        mark("next_day", { stop: stopped, skipped: rest.map((day) => day.day) });
         return {
-          stop,
-          pending: [],
+          stop: stopped,
+          pending: state.pending.slice(rest.length),
+          wave: [],
           current: null,
-          days: [...state.days, ...rest.map((day) => ({ day: day.day, status: "skipped" as const, reason: stop }))],
+          days: [...state.days, ...rest],
         };
       }
       if (stop || !state.pending.length) {
         if (stop) mark("next_day", { stop });
-        return { stop, current: null };
+        return { stop, wave: [], current: null };
       }
-      const [current, ...pending] = state.pending;
-      return { current: current!, pending };
+      const wave = selectReadyWave(state.pending, frames(), state.allocation!, plan().input, context.parallel, context.concurrency);
+      return { wave, current: wave[0]!, pending: state.pending.filter((day) => !wave.includes(day)) };
     })
     .addNode("plan_day", async (state: State) => {
-      const { input, dependencies, options } = plan();
-      mark("plan_day", { day: state.current, excluded: state.exclude.length });
-      context.latest = await planOutingDay(input, state.allocation!, frameOf(state.current!), state.exclude, dependencies, { ...options, retryWithoutPreferences: true });
+      context.waveResults = await planWave(state);
       return {};
     })
     .addNode("record_day", async (state: State) => {
-      const day = context.latest!;
-      context.byDay.set(day.day, day);
-      await emit(day);
-      const reason = day.result.status === "no_plan" ? day.result.reason : day.result.status === "failed" ? day.result.code : undefined;
-      mark("record_day", { day: day.day, status: day.result.status, ...(reason ? { reason } : {}), found: day.discovered.length });
+      const recorded: OutingDayRecord[] = [];
+      const pending = [...state.pending];
+      const exclude = new Set(state.exclude);
+      let found = 0;
+      for (const item of context.waveResults!) {
+        const day = item.day;
+        if (state.wave.length > 1 && context.signal.aborted && day.result.status !== "draft") {
+          pending.push(day.day);
+          continue;
+        }
+        context.byDay.set(day.day, day);
+        await emit(day);
+        for (const id of day.discovered) exclude.add(id);
+        found += day.discovered.length;
+        const reason = item.skipped ?? dayReason(day);
+        recorded.push({ day: day.day, status: item.skipped ? "skipped" : day.result.status, ...(reason ? { reason } : {}) });
+      }
+      if (state.wave.length === 1) mark("record_day", { ...recorded[0], found });
+      else mark("record_day", { days: recorded.map((day) => day.day), statuses: recorded.map((day) => day.status), found });
+      const replaced = new Set(recorded.map((day) => day.day));
+      context.waveResults = undefined;
       return {
+        pending: pending.sort((a, b) => a - b),
+        wave: [],
         current: null,
-        exclude: [...state.exclude, ...day.discovered.filter((id) => !state.exclude.includes(id))],
-        days: [...state.days.filter((item) => item.day !== day.day), { day: day.day, status: day.result.status, ...(reason ? { reason } : {}) }],
+        exclude: [...exclude],
+        days: [...state.days.filter((item) => !replaced.has(item.day)), ...recorded],
       };
     })
     // V3.2 审查：先看上一轮直接改的是否变好（不好就退回），再找问题、问审查 Agent。
@@ -627,7 +733,7 @@ function withReview(budget: ReturnType<typeof outingSegmentBudget>, reviewing: b
 /** 跑一遍总控图；一趟最多 7 天，每天 3 个节点，审查两轮再重排几天。 */
 async function run(phase: Phase, context: Context): Promise<State> {
   const initial: State = {
-    phase, pending: [], current: null, days: [], exclude: [], allocation: null, allocationProblems: [],
+    phase, pending: [], wave: [], current: null, days: [], exclude: [], allocation: null, allocationProblems: [],
     round: 0, trial: null, applied: [], reverted: 0, tried: [], suggestions: [], triedNotes: {}, assessment: null, reviewed: false, stop: null, status: "running",
   };
   return await build(context).invoke(initial, { recursionLimit: 128 }) as State;
@@ -653,14 +759,14 @@ export async function generateWithState(
 ): Promise<{ state: State; generated: GeneratedDay[] }> {
   const context: Context = {
     signal: options.signal, plan: { input, allocation, dependencies, options }, byDay: new Map(), reviewing: reviewing(dependencies),
-    mode: outingReview(),
+    mode: outingReview(), parallel: outingParallel(), concurrency: outingParallelConcurrency(),
   };
   const state = await run("generate", context);
   return { state, generated: generatedOf(context) };
 }
 
 export async function allocateWithGraph(input: OutingPlanInput, options: AllocateOptions): Promise<AllocationResult> {
-  const context: Context = { signal: options.signal, allocate: { input, options }, byDay: new Map(), reviewing: false };
+  const context: Context = { signal: options.signal, allocate: { input, options }, byDay: new Map(), reviewing: false, parallel: "off", concurrency: 1 };
   await run("allocate", context);
   return context.allocate!.result!;
 }
@@ -675,7 +781,7 @@ export async function changeWithGraph(
   const context: Context = {
     signal, change: { draft, request, progress, dependencies }, byDay: new Map(),
     reviewing: outingReview() !== "off" && !!dependencies.reviewer,
-    mode: outingReview(),
+    mode: outingReview(), parallel: outingParallel(), concurrency: outingParallelConcurrency(),
   };
   await run("change", context);
   const job = context.change!;

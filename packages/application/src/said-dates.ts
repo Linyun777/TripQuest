@@ -1,5 +1,5 @@
 import { applyDraftPatch, DRAFT_LIMITS, outingDays, type DraftPatch, type RequirementsDraft } from "./conversation";
-import { stayText, tripNights, tripWords } from "./outing-stays";
+import { stayPhrases, stayText, tripNights, tripWords } from "./outing-stays";
 
 /**
  * V4.4 日期以用户说的为准（stages/V4.4.md §3.1、§3.4；V4.5 §3.2 加周末、节日）：代码从用户原话认出日期（“10月20日到22日”“下周六到周日”
@@ -186,6 +186,20 @@ export function expectedDates(said: SaidDates | undefined, words: DateWords): Sa
   if (words.kind === "none") return said;
   if (words.kind === "loose") return undefined;
   return { from: words.from ?? said?.from ?? null, to: words.to ?? (words.from ? null : said?.to ?? null) };
+}
+
+/** 上一轮出游请求失败时，明确说出的起止日仍可约束紧接着的住宿补充。只用于本轮输入。 */
+export function resumeStayDates(
+  draft: RequirementsDraft,
+  failedText: string,
+  failedDate: string,
+  followUp: string,
+): RequirementsDraft {
+  if (draft.mode !== "outing" || draft.outing?.dates || draft.saidDates || !stayPhrases(followUp)?.length) return draft;
+  if (!/(?:去|出发|出游|旅行|游玩|玩[一两二三四五六七1-7]天)/.test(failedText) || /[?？]|(?:吗|么)[。！!]?\s*$/.test(failedText)) return draft;
+  const words = dateWords(failedText, failedDate);
+  if (words.kind !== "dates" || !words.from || !words.to) return draft;
+  return { ...draft, saidDates: { from: words.from, to: words.to } };
 }
 
 /** 卡片上现在的日期（日常是那一天）。 */
@@ -409,3 +423,4 @@ export function nightsQuestion(draft: RequirementsDraft, phrases: readonly { rea
   return `你说 ${datesText(card)}，可${parts}一共${countWord(total)}晚，这趟只有${countWord(nights)}晚，` +
     `是延长到 ${dayText(addDays(card.from, total))}，还是少住${countWord(total - nights)}晚？`;
 }
+
