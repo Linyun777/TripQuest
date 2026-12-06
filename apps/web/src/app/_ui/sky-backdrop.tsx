@@ -58,9 +58,9 @@ export function SkyBackdrop({
           }}
         />
 
-        {/* 轻盈缓慢漂移的单一暖光云雾（纯 transform 合成，低开销） */}
+        {/* 柔和静态暖光云雾层：静止时不触发上层毛玻璃每帧重采样，保持低功耗与满帧 */}
         <div
-          className={cn("morandi-drift absolute inset-0", subtle ? "opacity-35" : "opacity-65")}
+          className={cn("absolute inset-0", subtle ? "opacity-35" : "opacity-65")}
           style={{
             backgroundImage: [
               "radial-gradient(ellipse 46% 22% at 30% 48%, rgba(255,249,240,0.58) 0%, rgba(253,210,199,0) 72%)",
@@ -118,9 +118,9 @@ export function SkyBackdrop({
           }}
         />
 
-        {/* 轻盈缓慢漂移的高空云光 */}
+        {/* 柔和静态高空云光层：避免上层玻璃卡片在静止时持续重算 backdrop-filter */}
         <div
-          className={cn("morandi-drift-alt absolute inset-0", subtle ? "opacity-35" : "opacity-62")}
+          className={cn("absolute inset-0", subtle ? "opacity-35" : "opacity-62")}
           style={{
             backgroundImage: [
               "radial-gradient(ellipse 42% 22% at 62% 50%, rgba(255,253,248,0.58) 0%, rgba(212,232,255,0) 72%)",

@@ -30,12 +30,12 @@ export function HomePreview() {
   const isDaily = mode === "daily";
 
   const stickerEnter = isDaily
-    ? { opacity: 0, filter: "blur(4px)", transform: "translateY(14px) scale(0.95) rotate(-2.8deg)" }
-    : { opacity: 0, filter: "blur(4px)", transform: "translateY(14px) scale(0.95) rotate(2.8deg)" };
+    ? { opacity: 0, transform: "translateY(14px) scale(0.95) rotate(-2.8deg)" }
+    : { opacity: 0, transform: "translateY(14px) scale(0.95) rotate(2.8deg)" };
 
   const stickerExit = isDaily
-    ? { opacity: 0, filter: "blur(3px)", transform: "translateY(-10px) scale(0.96) rotate(2.5deg)" }
-    : { opacity: 0, filter: "blur(3px)", transform: "translateY(-10px) scale(0.96) rotate(-2.5deg)" };
+    ? { opacity: 0, transform: "translateY(-10px) scale(0.96) rotate(2.5deg)" }
+    : { opacity: 0, transform: "translateY(-10px) scale(0.96) rotate(-2.5deg)" };
 
   return (
     <div className="group relative mx-auto w-full max-w-sm select-none py-3" aria-hidden="true">
@@ -45,7 +45,6 @@ export function HomePreview() {
           initial={reduced ? { opacity: 0 } : stickerEnter}
           animate={{
             opacity: 1,
-            filter: "blur(0px)",
             transform: "translateY(0px) scale(1) rotate(0deg)",
             transition: reduced ? { duration: 0.16 } : SPRING_BOUNCY,
           }}
